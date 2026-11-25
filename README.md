@@ -5,7 +5,8 @@ Desktop, in the spirit of Royal TS: keep all your servers in one searchable
 tree, store credentials once in an encrypted vault, and open sessions in tabs.
 
 Built with [Tauri 2](https://tauri.app) (Rust backend, React + TypeScript UI).
-SSH uses [russh](https://github.com/Eugeny/russh); terminals use
+SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
+[IronRDP](https://github.com/Devolutions/IronRDP), terminals use
 [xterm.js](https://xtermjs.org).
 
 ## Features
@@ -27,11 +28,20 @@ SSH uses [russh](https://github.com/Eugeny/russh); terminals use
   encrypted with your master password (Argon2id + XChaCha20-Poly1305),
   optionally unlocked automatically through the macOS Keychain / Windows
   Credential Manager
+- Remote Desktop in tabs: NLA (CredSSP/NTLM) or TLS logon, the remote
+  resolution follows the tab size (HiDPI aware) or scales to fit, server
+  pointer shapes, keyboard and mouse, Ctrl+Alt+Del; certificates are confirmed
+  once and remembered
+- RDP through an SSH gateway / jump host chain, without opening local ports
+- Import from Royal TS (`.rtsz`), mRemoteNG (`confCons.xml`, including saved
+  passwords), `.rdp` files, `~/.ssh/config` (ProxyJump and port forwards
+  included) and CSV spreadsheets
 
-**Next** (see [Roadmap](#roadmap))
+**Not yet**
 
-- Embedded RDP in tabs (IronRDP), including RDP through an SSH gateway
-- Import from Royal TS, mRemoteNG, `.rdp` files and `~/.ssh/config`
+- RDP clipboard, sound, drive/printer redirection, RD Gateway, Kerberos-only
+  servers (NTLM is used)
+- SSH agent / Pageant, folder uploads/downloads in SFTP
 
 ## Getting the app
 
@@ -66,9 +76,10 @@ npm run typecheck
 cargo test --workspace   # Rust unit tests
 ```
 
-The SSH layer also has live tests against a real OpenSSH server
-(`crates/ca-ssh/tests/live.rs`); they are skipped unless the
-`CA_SSH_TEST_*` variables described at the top of that file are set.
+The SSH and RDP layers also have live tests against real servers
+(`crates/ca-ssh/tests/live.rs` against OpenSSH, `crates/ca-rdp/tests/live.rs`
+against xrdp); they are skipped unless the `CA_SSH_TEST_*` / `CA_RDP_TEST_*`
+variables described at the top of those files are set.
 
 ## Where your data lives
 
@@ -77,6 +88,7 @@ The SSH layer also has live tests against a real OpenSSH server
 | `connections.json` | Folders, connections and credential names/usernames. No secrets, safe to back up or keep in Git. |
 | `vault.json` | Passwords, private keys and passphrases, encrypted with your master password. |
 | `known_hosts` | SSH host keys you have accepted. |
+| `rdp_certificates.json` | Remote Desktop server certificates you have accepted. |
 
 The folder is `%APPDATA%\com.connectaggregator.app` on Windows and
 `~/Library/Application Support/com.connectaggregator.app` on macOS. Set
@@ -86,8 +98,9 @@ install on a USB drive).
 ## Project layout
 
 ```
-crates/ca-core   data model, document store, encrypted vault
+crates/ca-core   data model, document store, encrypted vault, importers
 crates/ca-ssh    SSH client: auth, host keys, jump hosts, shells, SFTP, tunnels
+crates/ca-rdp    RDP client engine: connect, certificates, framebuffer, input
 src-tauri        the desktop app: Tauri commands and session management
 src              the UI (React + TypeScript)
 ```
@@ -96,11 +109,10 @@ src              the UI (React + TypeScript)
 
 1. ~~Foundation: tree, vault, SSH terminal, host keys, jump hosts~~
 2. ~~SFTP browser and SSH tunnels~~
-3. Embedded RDP tabs (IronRDP): NLA, keyboard/mouse, dynamic resize,
-   clipboard text, RDP via SSH gateway
-4. Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`
-5. Polish: settings (themes, fonts), SSH agent / Pageant support, folder
-   transfers in SFTP, split panes, session logging
+3. ~~Embedded RDP tabs (IronRDP), RDP via SSH gateway~~
+4. ~~Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`, CSV~~
+5. Next: RDP clipboard, SSH agent / Pageant, settings (themes, fonts,
+   Mac Cmd-key mapping), folder transfers in SFTP, session logging
 6. Release: code signing and notarization, auto-update, open-source licence
 
 ## License

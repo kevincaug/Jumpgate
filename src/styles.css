@@ -62,7 +62,7 @@ input, textarea, .selectable { user-select: text; -webkit-user-select: text; }
 .sidebar-header input { flex: 1; min-width: 0; }
 .sidebar-tree { flex: 1; overflow: auto; padding: 4px 0; }
 .sidebar-footer {
-  display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+  display: flex; align-items: center; gap: 2px; padding: 6px; flex-wrap: wrap;
   border-top: 1px solid var(--border); color: var(--text-dim); font-size: 12px;
 }
 .sidebar-footer .spacer { flex: 1; }
@@ -131,7 +131,7 @@ input, textarea, .selectable { user-select: text; -webkit-user-select: text; }
 .session-overlay .card { pointer-events: auto; }
 
 /* ---------------------------------------------------------------- welcome */
-.welcome { flex: 1; display: flex; align-items: center; justify-content: center; }
+.welcome { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
 .welcome .card { max-width: 520px; text-align: center; }
 .welcome h1 { font-size: 22px; margin: 8px 0; }
 .welcome p { color: var(--text-dim); }

@@ -7,7 +7,7 @@ mod state;
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
-use commands::{doc, rdp, sftp, ssh, vault};
+use commands::{doc, import, rdp, sftp, ssh, vault};
 
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -47,6 +47,9 @@ pub fn run() {
             ssh::session_close,
             ssh::tunnel_list,
             ssh::tunnel_set,
+            import::import_preview,
+            import::import_apply,
+            import::default_ssh_config,
             rdp::rdp_open,
             rdp::rdp_input,
             sftp::sftp_home,

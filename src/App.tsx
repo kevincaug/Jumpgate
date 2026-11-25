@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { ContextMenu, type MenuState } from "./components/ContextMenu";
 import { CredentialsDialog } from "./components/CredentialsDialog";
+import { ImportDialog } from "./components/ImportDialog";
 import { PromptDialog } from "./components/PromptDialog";
 import { RdpTab } from "./components/RdpTab";
 import { Sidebar, type TreeActions } from "./components/Sidebar";
@@ -39,6 +40,7 @@ interface Toast {
 type Dialog =
   | { kind: "connection"; connection: Connection; isNew: boolean }
   | { kind: "credentials" }
+  | { kind: "import" }
   | { kind: "vault"; reason?: string; then?: () => void }
   | { kind: "folder"; folder: Folder; isNew: boolean };
 
@@ -235,8 +237,9 @@ export default function App() {
             <button className="small ghost" onClick={() => pushDialog({ kind: "credentials" })}>
               Credentials
             </button>
-            <span className="spacer" />
-            <span title={info?.dataDir}>v{info?.version}</span>
+            <button className="small ghost" onClick={() => pushDialog({ kind: "import" })}>
+              Import
+            </button>
           </>
         }
       />
@@ -306,6 +309,9 @@ export default function App() {
             <div className="welcome">
               <div className="card">
                 <h1>ConnectAggregator</h1>
+                <div className="hint" title={info?.dataDir}>
+                  Version {info?.version}
+                </div>
                 <p>Double-click a connection in the sidebar to open it in a tab.</p>
                 <div className="actions">
                   <button className="primary" onClick={() => actions.newConnection("ssh", null)}>
@@ -313,6 +319,7 @@ export default function App() {
                   </button>
                   <button onClick={() => actions.newConnection("rdp", null)}>New RDP connection</button>
                   <button onClick={() => actions.newFolder(null)}>New folder</button>
+                  <button onClick={() => pushDialog({ kind: "import" })}>Import…</button>
                 </div>
               </div>
             </div>
@@ -372,6 +379,19 @@ export default function App() {
           onDeleteCredential={deleteCredential}
           onOpenVault={() => pushDialog({ kind: "vault" })}
           onClose={popDialog}
+        />
+      )}
+      {dialog?.kind === "import" && (
+        <ImportDialog
+          vault={vault}
+          onOpenVault={() => pushDialog({ kind: "vault" })}
+          onClose={popDialog}
+          onImported={(d, count) => {
+            docRef.current = d;
+            setDoc(d);
+            popDialog();
+            notify(`Imported ${count} connections.`);
+          }}
         />
       )}
       {dialog?.kind === "vault" && (

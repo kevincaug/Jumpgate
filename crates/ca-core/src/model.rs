@@ -132,6 +132,25 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// A connection with default settings.
+    pub fn new(protocol: Protocol, name: impl Into<String>, host: impl Into<String>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            parent_id: None,
+            sort: 0,
+            protocol,
+            host: host.into(),
+            port: None,
+            username: None,
+            credential_id: None,
+            gateway_id: None,
+            notes: String::new(),
+            ssh: Default::default(),
+            rdp: Default::default(),
+        }
+    }
+
     pub fn effective_port(&self) -> u16 {
         self.port.unwrap_or_else(|| self.protocol.default_port())
     }
