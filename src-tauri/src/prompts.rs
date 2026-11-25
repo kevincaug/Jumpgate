@@ -44,9 +44,11 @@ impl PromptBroker {
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id.clone(), Pending { session_id: session_id.into(), tx });
+        // If the connection attempt is abandoned while waiting (timeout, tab
+        // closed), withdraw the prompt from the UI.
+        let _guard = Withdraw { broker: self, id: &id };
         let event = PromptEvent { id: &id, session_id, kind, data };
         if self.app.emit("prompt", event).is_err() {
-            self.pending.lock().unwrap().remove(&id);
             return None;
         }
         rx.await.ok().filter(|v| !v.is_null())
@@ -66,6 +68,20 @@ impl PromptBroker {
         for id in ids {
             pending.remove(&id);
             let _ = self.app.emit("prompt-cancelled", &id);
+        }
+    }
+}
+
+struct Withdraw<'a> {
+    broker: &'a PromptBroker,
+    id: &'a str,
+}
+
+impl Drop for Withdraw<'_> {
+    fn drop(&mut self) {
+        // Still pending means nobody answered it.
+        if self.broker.pending.lock().unwrap().remove(self.id).is_some() {
+            let _ = self.broker.app.emit("prompt-cancelled", self.id);
         }
     }
 }

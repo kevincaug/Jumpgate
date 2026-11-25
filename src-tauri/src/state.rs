@@ -24,6 +24,7 @@ pub struct AppState {
     pub vault_path: PathBuf,
     pub vault: Mutex<Option<Vault>>,
     pub known_hosts: Arc<KnownHosts>,
+    pub rdp_certs: Arc<ca_rdp::cert::CertStore>,
     pub prompts: Arc<PromptBroker>,
     pub sessions: tokio::sync::Mutex<HashMap<String, SessionSlot>>,
 }
@@ -43,6 +44,7 @@ impl AppState {
         };
         Ok(Self {
             known_hosts: Arc::new(KnownHosts::new(data_dir.join("known_hosts"))),
+            rdp_certs: Arc::new(ca_rdp::cert::CertStore::new(data_dir.join("rdp_certificates.json"))),
             prompts: Arc::new(PromptBroker::new(app)),
             data_dir,
             store,
@@ -58,6 +60,15 @@ pub enum SessionSlot {
     /// Still connecting (or waiting on a prompt); abort to cancel.
     Connecting(AbortHandle),
     Ssh(Arc<SshSession>),
+    Rdp(RdpSession),
+}
+
+/// An RDP session runs on its own thread; this is how the app talks to it.
+pub struct RdpSession {
+    /// Dropping the sender ends the session thread.
+    pub input: tokio::sync::mpsc::UnboundedSender<ca_rdp::Input>,
+    /// SSH connection used as gateway, kept open for the session's lifetime.
+    pub gateway: Option<Arc<SshConnection>>,
 }
 
 pub struct SshSession {

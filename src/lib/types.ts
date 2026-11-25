@@ -126,10 +126,21 @@ export interface KbdPrompt {
   prompts: { prompt: string; echo: boolean }[];
 }
 
+export interface CertPrompt {
+  host: string;
+  port: number;
+  fingerprint: string;
+  subject: string;
+  issuer: string;
+  notAfter: string;
+  changed: boolean;
+}
+
 export type PromptRequest =
   | { id: string; sessionId: string; kind: "hostKey"; data: HostKeyPrompt }
   | { id: string; sessionId: string; kind: "secret"; data: SecretPrompt }
-  | { id: string; sessionId: string; kind: "keyboardInteractive"; data: KbdPrompt };
+  | { id: string; sessionId: string; kind: "keyboardInteractive"; data: KbdPrompt }
+  | { id: string; sessionId: string; kind: "rdpCertificate"; data: CertPrompt };
 
 export const DEFAULT_PORT: Record<Protocol, number> = { ssh: 22, rdp: 3389 };
 

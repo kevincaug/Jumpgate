@@ -245,3 +245,9 @@ table.grid input, table.grid select { width: 100%; }
 .toast-stack { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 200; }
 .toast { background: var(--bg-elev2); border: 1px solid var(--border); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 6px; max-width: 420px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
 .toast.error { border-left-color: var(--danger); }
+
+/* ---------------------------------------------------------------- rdp */
+.rdp-host { flex: 1; position: relative; min-height: 0; background: #000; display: flex; align-items: flex-start; justify-content: flex-start; }
+.rdp-canvas { display: block; outline: none; image-rendering: auto; }
+.rdp-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+.rdp-overlay .card { max-width: 480px; text-align: center; }

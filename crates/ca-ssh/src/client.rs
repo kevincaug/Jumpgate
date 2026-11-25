@@ -172,11 +172,16 @@ impl SshConnection {
             };
             let mut handle = match handles.last() {
                 None => {
+                    // Only reaching the server is time-limited: the key exchange may
+                    // wait on the user deciding whether to trust the host key.
                     let addr = (hop.host.as_str(), hop.port);
-                    match tokio::time::timeout(CONNECT_TIMEOUT, client::connect(config, addr, handler)).await {
+                    let socket = match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await {
                         Err(_) => return Err(SshError::Connect(hop.label.clone(), "timed out".into())),
-                        Ok(r) => r.map_err(|e| map_connect_error(e, &hop.label))?,
-                    }
+                        Ok(Err(e)) => return Err(SshError::Connect(hop.label.clone(), e.to_string())),
+                        Ok(Ok(s)) => s,
+                    };
+                    let _ = socket.set_nodelay(true);
+                    client::connect_stream(config, socket, handler).await.map_err(|e| map_connect_error(e, &hop.label))?
                 }
                 Some(prev) => {
                     let ch = prev

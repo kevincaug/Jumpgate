@@ -138,6 +138,7 @@ pub async fn session_close(state: State<'_, AppState>, session_id: String) -> Cm
     match slot {
         Some(SessionSlot::Connecting(abort)) => abort.abort(),
         Some(SessionSlot::Ssh(s)) => s.shutdown().await,
+        Some(SessionSlot::Rdp(r)) => crate::commands::rdp::shutdown(r),
         None => {}
     }
     Ok(())

@@ -53,6 +53,46 @@ export function PromptDialog({ prompt, tabTitle, onAnswer }: Props) {
     );
   }
 
+  if (prompt.kind === "rdpCertificate") {
+    const d = prompt.data;
+    return (
+      <Modal
+        title={<>{d.changed ? "Server certificate has CHANGED" : "Unverified server certificate"}{context}</>}
+        onClose={cancel}
+        footer={
+          <>
+            <button onClick={cancel}>Cancel</button>
+            <button className={d.changed ? "danger" : "primary"} onClick={() => onAnswer(true)}>
+              {d.changed ? "Trust new certificate" : "Trust and connect"}
+            </button>
+          </>
+        }
+      >
+        {d.changed ? (
+          <div className="danger-box" style={{ marginBottom: 12 }}>
+            {d.host}:{d.port} presented a different certificate than before. This happens when a certificate is
+            renewed, but can also mean the connection is being intercepted.
+          </div>
+        ) : (
+          <p style={{ marginTop: 0 }}>
+            This is the first connection to <b>{d.host}</b>. Remote Desktop servers usually use self-signed
+            certificates; check the fingerprint if you can.
+          </p>
+        )}
+        <div className="form">
+          <label>Subject</label>
+          <span className="mono selectable">{d.subject || "(none)"}</span>
+          <label>Issuer</label>
+          <span className="mono selectable">{d.issuer || "(none)"}</span>
+          <label>Valid until</label>
+          <span className="mono">{d.notAfter}</span>
+          <label>SHA-256</label>
+          <span className="mono selectable">{d.fingerprint}</span>
+        </div>
+      </Modal>
+    );
+  }
+
   if (prompt.kind === "secret") {
     const d = prompt.data;
     const isPass = d.kind === "keyPassphrase";

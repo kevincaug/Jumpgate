@@ -975,6 +975,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "ca-core",
+ "ca-rdp",
  "ca-ssh",
  "serde",
  "serde_json",
