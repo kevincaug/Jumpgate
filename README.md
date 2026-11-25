@@ -30,8 +30,8 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
   Credential Manager
 - Remote Desktop in tabs: NLA (CredSSP/NTLM) or TLS logon, the remote
   resolution follows the tab size (HiDPI aware) or scales to fit, server
-  pointer shapes, keyboard and mouse, Ctrl+Alt+Del; certificates are confirmed
-  once and remembered
+  pointer shapes, keyboard and mouse, Ctrl+Alt+Del, clipboard text sharing in
+  both directions; certificates are confirmed once and remembered
 - RDP through an SSH gateway / jump host chain, without opening local ports
 - Import from Royal TS (`.rtsz`), mRemoteNG (`confCons.xml`, including saved
   passwords), `.rdp` files, `~/.ssh/config` (ProxyJump and port forwards
@@ -39,8 +39,8 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
 
 **Not yet**
 
-- RDP clipboard, sound, drive/printer redirection, RD Gateway, Kerberos-only
-  servers (NTLM is used)
+- RDP: copying files or images through the clipboard, sound, drive/printer
+  redirection, RD Gateway, Kerberos-only servers (NTLM is used)
 - SSH agent / Pageant, folder uploads/downloads in SFTP
 
 ## Getting the app
@@ -111,8 +111,8 @@ src              the UI (React + TypeScript)
 2. ~~SFTP browser and SSH tunnels~~
 3. ~~Embedded RDP tabs (IronRDP), RDP via SSH gateway~~
 4. ~~Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`, CSV~~
-5. Next: RDP clipboard, SSH agent / Pageant, settings (themes, fonts,
-   Mac Cmd-key mapping), folder transfers in SFTP, session logging
+5. Next: SSH agent / Pageant, settings (themes, fonts, Mac Cmd-key
+   mapping), folder transfers in SFTP, session logging
 6. Release: code signing and notarization, auto-update, open-source licence
 
 ## License

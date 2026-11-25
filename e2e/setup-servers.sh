@@ -8,7 +8,7 @@ set -euo pipefail
 WORK=${E2E_WORK:-/tmp/ca-e2e}
 mkdir -p "$WORK/sshd"
 export DEBIAN_FRONTEND=noninteractive
-apt-get install -y -qq openssh-server xrdp xorgxrdp xterm x11-xserver-utils xvfb webkit2gtk-driver >/dev/null
+apt-get install -y -qq openssh-server xrdp xorgxrdp xterm xclip x11-xserver-utils xvfb webkit2gtk-driver >/dev/null
 
 id tester >/dev/null 2>&1 || useradd -m -s /bin/bash tester
 echo 'tester:testpass123' | chpasswd
@@ -40,5 +40,6 @@ chmod +x /home/tester/.xsession && chown tester:tester /home/tester/.xsession
 chmod 644 /etc/ssl/private/ssl-cert-snakeoil.key 2>/dev/null || true
 mkdir -p /run/xrdp && chown xrdp /run/xrdp 2>/dev/null || true
 pkill xrdp || true; pkill xrdp-sesman || true; sleep 0.5
+rm -f /var/run/xrdp/*.pid /run/xrdp/*.pid
 /usr/sbin/xrdp-sesman && /usr/sbin/xrdp
 echo "servers ready; keys in $WORK/sshd"

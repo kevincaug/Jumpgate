@@ -1,6 +1,7 @@
 //! Live test against a real RDP server (e.g. xrdp). Skipped unless
 //! CA_RDP_TEST_PORT, CA_RDP_TEST_USER and CA_RDP_TEST_PASSWORD are set
-//! (server on 127.0.0.1). CA_RDP_TEST_DUMP=<path> writes the final screen as
+//! (server on 127.0.0.1). CA_RDP_TEST_CLIPBOARD=1 also checks clipboard
+//! sharing; it types `xclip` commands into a focused terminal on the server. CA_RDP_TEST_DUMP=<path> writes the final screen as
 //! raw RGBA (convert with: magick -size WxH -depth 8 rgba:<path> out.png).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -74,6 +75,7 @@ async fn logs_on_draws_and_takes_input() {
         height: 768,
         scale_factor: 100,
         client_name: "ca-test".into(),
+        clipboard: true,
     };
 
     let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -85,13 +87,15 @@ async fn logs_on_draws_and_takes_input() {
     let (tx, rx) = mpsc::unbounded_channel();
     let screen = Arc::new(std::sync::Mutex::new(Screen { w: 1024, h: 768, px: vec![0; 1024 * 768 * 4] }));
     let frames = Arc::new(AtomicUsize::new(0));
-    let (s2, f2) = (screen.clone(), frames.clone());
+    let clips = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let (s2, f2, c2) = (screen.clone(), frames.clone(), clips.clone());
     // The session future is not Send, so like the app it runs on its own thread.
     let session = spawn_thread(move || run(connected, rx, move |out| match out {
         Output::Frame(msg) => {
             f2.fetch_add(1, Ordering::SeqCst);
             s2.lock().unwrap().apply(&msg);
         }
+        Output::ClipboardText(t) => c2.lock().unwrap().push(t),
         Output::DesktopSize { width, height } => {
             let mut s = s2.lock().unwrap();
             *s = Screen { w: width as usize, h: height as usize, px: vec![0; width as usize * height as usize * 4] };
@@ -121,6 +125,24 @@ async fn logs_on_draws_and_takes_input() {
     }
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(frames.load(Ordering::SeqCst) > before, "typing produced no screen updates");
+
+    // Clipboard, server -> here: copy on the server with xclip (if installed there).
+    if std::env::var("CA_RDP_TEST_CLIPBOARD").is_ok() {
+        type_text(&tx, "echo -n remote-clip-42 | xclip -selection clipboard\n");
+        let got = wait_for(|| clips.lock().unwrap().iter().any(|t| t == "remote-clip-42")).await;
+        assert!(got, "remote copy did not reach the local side: {:?}", clips.lock().unwrap());
+
+        // Clipboard, here -> server: offer text, paste it into a file on the server.
+        let out = format!("/tmp/ca-clip-{}.txt", std::process::id());
+        tx.send(Input::ClipboardText("local clip\nline 2".into())).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        type_text(&tx, &format!("xclip -o -selection clipboard > {out}\n"));
+        let pasted = wait_for(|| std::fs::read_to_string(&out).is_ok_and(|t| !t.is_empty())).await;
+        let text = std::fs::read_to_string(&out).unwrap_or_default();
+        let _ = std::fs::remove_file(&out);
+        assert!(pasted, "local text was not pasted on the server");
+        assert_eq!(text.replace("\r\n", "\n"), "local clip\nline 2");
+    }
 
     if let Ok(path) = std::env::var("CA_RDP_TEST_DUMP") {
         let s = screen.lock().unwrap();
@@ -153,4 +175,43 @@ where
         let _ = tx.send(rt.block_on(make()));
     });
     rx
+}
+
+async fn wait_for(mut cond: impl FnMut() -> bool) -> bool {
+    for _ in 0..50 {
+        if cond() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    false
+}
+
+/// Types ASCII text as US-layout scancodes.
+fn type_text(tx: &mpsc::UnboundedSender<Input>, text: &str) {
+    const SHIFT: u16 = 0x2A;
+    for ch in text.chars() {
+        let (code, shift) = match ch {
+            'a'..='z' => (b"\x1e\x30\x2e\x20\x12\x21\x22\x23\x17\x24\x25\x26\x32\x31\x18\x19\x10\x13\x1f\x14\x16\x2f\x11\x2d\x15\x2c"[(ch as u8 - b'a') as usize] as u16, false),
+            '1'..='9' => ((ch as u8 - b'1' + 2) as u16, false),
+            '0' => (0x0B, false),
+            ' ' => (0x39, false),
+            '\n' => (0x1C, false),
+            '-' => (0x0C, false),
+            '_' => (0x0C, true),
+            '.' => (0x34, false),
+            '>' => (0x34, true),
+            '/' => (0x35, false),
+            '|' => (0x2B, true),
+            c => panic!("no scancode for {c:?}"),
+        };
+        if shift {
+            tx.send(Input::Key { scancode: SHIFT, down: true }).unwrap();
+        }
+        tx.send(Input::Key { scancode: code, down: true }).unwrap();
+        tx.send(Input::Key { scancode: code, down: false }).unwrap();
+        if shift {
+            tx.send(Input::Key { scancode: SHIFT, down: false }).unwrap();
+        }
+    }
 }

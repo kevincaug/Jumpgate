@@ -8,6 +8,7 @@
 //! input events.
 
 pub mod cert;
+mod clipboard;
 pub mod session;
 
 pub use session::{connect, run, Ended, Input, Output, RdpParams};

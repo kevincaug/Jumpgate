@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "../lib/api";
 import { scancodeFor } from "../lib/scancodes";
@@ -19,6 +20,7 @@ type RdpEvent =
   | { type: "desktopSize"; width: number; height: number }
   | { type: "pointer"; mode: "default" | "hidden" }
   | { type: "resizeUnsupported" }
+  | { type: "clipboard"; text: string }
   | { type: "closed"; reason: string };
 
 type InputEvent =
@@ -28,7 +30,8 @@ type InputEvent =
   | { t: "key"; code: number; down: boolean }
   | { t: "char"; ch: string; down: boolean }
   | { t: "releaseAll" }
-  | { t: "resize"; width: number; height: number };
+  | { t: "resize"; width: number; height: number }
+  | { t: "clipboard"; text: string };
 
 const MSG_FRAME = 1;
 const MSG_POINTER = 2;
@@ -52,6 +55,9 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
   const flushScheduled = useRef(false);
   const dpr = useRef(window.devicePixelRatio || 1);
   const lastSize = useRef<{ width: number; height: number } | null>(null);
+  /** Clipboard text last exchanged with the server (either direction). */
+  const lastClip = useRef<string | null>(null);
+  const shareClipboard = connection.rdp.clipboard;
 
   const updateStatus = useCallback(
     (s: SessionStatus) => {
@@ -92,6 +98,22 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
     };
   };
 
+  /** Offers the local clipboard text to the server, if it changed. Called
+   * when the session gets focus: that is when the user is about to paste. */
+  const syncClipboard = useCallback(async () => {
+    if (!shareClipboard || statusRef.current !== "connected") return;
+    let text: string | null = null;
+    try {
+      text = await readText();
+    } catch {
+      return; // empty clipboard or not text (e.g. an image)
+    }
+    if (text && text !== lastClip.current) {
+      lastClip.current = text;
+      send({ t: "clipboard", text });
+    }
+  }, [shareClipboard, send]);
+
   // Connect once per session id.
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -129,6 +151,11 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
         case "resizeUnsupported":
           setFit(true);
           break;
+        case "clipboard":
+          // Copied on the server: put it on this computer's clipboard.
+          lastClip.current = msg.text;
+          void writeText(msg.text).catch(() => {});
+          break;
         case "closed":
           setMessage(msg.reason);
           updateStatus("closed");
@@ -151,6 +178,7 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
         if (disposed) return;
         updateStatus("connected");
         canvas.focus();
+        void syncClipboard();
       })
       .catch((e) => {
         if (disposed) return;
@@ -190,6 +218,15 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
   useEffect(() => {
     if (active && status === "connected") canvasRef.current?.focus();
   }, [active, status]);
+
+  // Coming back to the app from another one is the usual "copy there, paste
+  // here" moment.
+  useEffect(() => {
+    if (!active) return;
+    const onFocus = () => void syncClipboard();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [active, syncClipboard]);
 
   // ------------------------------------------------------------ input
   const toRemote = (e: React.MouseEvent | React.WheelEvent) => {
@@ -293,6 +330,7 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
           onWheel={onWheel}
           onKeyDown={(e) => onKey(e, true)}
           onKeyUp={(e) => onKey(e, false)}
+          onFocus={() => void syncClipboard()}
           onBlur={() => send({ t: "releaseAll" })}
         />
         {status !== "connected" && (

@@ -15,5 +15,5 @@ E2E_WORK=/tmp/ca-e2e ./e2e/run.sh                   # screenshots land in $E2E_W
 | Script | Covers |
 | --- | --- |
 | `smoke.mjs` | tree, host-key and password prompts, terminal I/O, tunnels, SFTP, jump host with key, editor, vault |
-| `rdp.mjs` | RDP certificate prompt, desktop rendering, keyboard input, RDP through a two-hop SSH gateway |
+| `rdp.mjs` | RDP certificate prompt, desktop rendering, keyboard input, clipboard both ways, RDP through a two-hop SSH gateway |
 | `import.mjs` | import dialog, mRemoteNG import with an encrypted password |

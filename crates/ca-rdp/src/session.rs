@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 use crate::cert::{fingerprint, CertPrompt, CertStatus, CertStore};
+use crate::clipboard::{ChannelBackend, ClipAction, ClipEvent, ClipboardState};
 
 /// What is needed to log on to an RDP server.
 pub struct RdpParams {
@@ -36,6 +37,8 @@ pub struct RdpParams {
     pub scale_factor: u32,
     /// Name this computer reports to the server.
     pub client_name: String,
+    /// Share clipboard text with the server.
+    pub clipboard: bool,
 }
 
 /// Asks the user whether to trust a server certificate.
@@ -57,6 +60,8 @@ pub enum Input {
     /// Release every pressed key and button (the tab lost focus).
     ReleaseAll,
     Resize { width: u16, height: u16 },
+    /// Text currently on the local clipboard (offered to the server).
+    ClipboardText(String),
     Close,
 }
 
@@ -72,6 +77,8 @@ pub enum Output {
     PointerPosition { x: u16, y: u16 },
     /// The server cannot change resolution on the fly; the UI should scale instead.
     ResizeUnsupported,
+    /// Text copied on the server, for the local clipboard.
+    ClipboardText(String),
 }
 
 #[derive(Debug)]
@@ -93,6 +100,7 @@ pub struct Connected {
     framed: Upgraded,
     result: ConnectionResult,
     scale_factor: u32,
+    clipboard: Option<mpsc::UnboundedReceiver<ClipEvent>>,
 }
 
 impl Connected {
@@ -125,6 +133,11 @@ where
     let drdynvc = DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new())));
     let mut connector = ironrdp_connector::ClientConnector::new(connector_config(params), client_addr)
         .with_static_channel(drdynvc);
+    let clipboard = params.clipboard.then(|| {
+        let (tx, rx) = mpsc::unbounded_channel();
+        connector.attach_static_channel(ironrdp_cliprdr::CliprdrClient::new(Box::new(ChannelBackend::new(tx))));
+        rx
+    });
 
     let should_upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector)
         .await
@@ -178,7 +191,9 @@ where
     .map_err(|e| anyhow!("{}", friendly_connect_error(&e.report().to_string())))?;
 
     match outcome {
-        ConnectionOutcome::Connected(result) => Ok(Connected { framed, result, scale_factor: params.scale_factor }),
+        ConnectionOutcome::Connected(result) => {
+            Ok(Connected { framed, result, scale_factor: params.scale_factor, clipboard })
+        }
         ConnectionOutcome::Redirected(_) => {
             bail!("the server redirected the connection to another host (RD Connection Broker), which is not supported yet")
         }
@@ -284,7 +299,9 @@ pub async fn run(
     mut input: mpsc::UnboundedReceiver<Input>,
     mut emit: impl FnMut(Output) + Send,
 ) -> Result<Ended> {
-    let Connected { framed, result, scale_factor } = connected;
+    let Connected { framed, result, scale_factor, clipboard: mut clip_rx } = connected;
+    let mut clip = ClipboardState::default();
+    let mut clip_timer = tokio::time::interval(std::time::Duration::from_secs(5));
     let (mut reader, mut writer) = split_tokio_framed(framed);
     let mut image = DecodedImage::new(PixelFormat::RgbA32, result.desktop_size.width, result.desktop_size.height);
     emit(Output::DesktopSize { width: image.width(), height: image.height() });
@@ -316,6 +333,18 @@ pub async fn run(
                 };
                 stage.process(&mut image, action, &payload, None).map_err(|e| anyhow!("{}", e.report()))?
             }
+            Some(ev) = async {
+                match clip_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let action = clip.handle(ev);
+                clipboard_action(&mut stage, action, &mut emit)?
+            }
+            _ = clip_timer.tick(), if clip_rx.is_some() => {
+                cliprdr_frames(&mut stage, |c| c.drive_timeouts())?
+            }
             ev = input.recv() => {
                 let Some(ev) = ev else {
                     break 'outer "closed".to_string();
@@ -324,6 +353,13 @@ pub async fn run(
                     Input::Close => {
                         closing = true;
                         stage.graceful_shutdown().map_err(|e| anyhow!("{}", e.report()))?
+                    }
+                    Input::ClipboardText(text) => {
+                        if clip_rx.is_none() {
+                            continue;
+                        }
+                        let action = clip.local_text(text);
+                        clipboard_action(&mut stage, action, &mut emit)?
                     }
                     Input::Resize { width, height } => {
                         let (w, h) = MonitorLayoutEntry::adjust_display_size(width.into(), height.into());
@@ -408,6 +444,46 @@ pub async fn run(
     Ok(Ended::Disconnected(reason))
 }
 
+/// Runs `f` on the clipboard channel and returns the frames to send.
+fn cliprdr_frames(
+    stage: &mut ironrdp_session::ActiveStage,
+    f: impl FnOnce(
+        &mut ironrdp_cliprdr::CliprdrClient,
+    ) -> ironrdp_pdu::PduResult<ironrdp_cliprdr::CliprdrSvcMessages<ironrdp_cliprdr::Client>>,
+) -> Result<Vec<ActiveStageOutput>> {
+    let Some(cliprdr) = stage.get_svc_processor_mut::<ironrdp_cliprdr::CliprdrClient>() else {
+        return Ok(Vec::new());
+    };
+    let messages = f(cliprdr).map_err(|e| anyhow!("clipboard: {}", e.report()))?;
+    let frame = stage.process_svc_processor_messages(messages).map_err(|e| anyhow!("clipboard: {}", e.report()))?;
+    Ok(if frame.is_empty() { Vec::new() } else { vec![ActiveStageOutput::ResponseFrame(frame)] })
+}
+
+fn clipboard_action(
+    stage: &mut ironrdp_session::ActiveStage,
+    action: ClipAction,
+    emit: &mut impl FnMut(Output),
+) -> Result<Vec<ActiveStageOutput>> {
+    match action {
+        ClipAction::Advertise(formats) => {
+            let ready = stage.get_svc_processor_mut::<ironrdp_cliprdr::CliprdrClient>().is_some_and(|c| c.is_ready());
+            // Before the channel is ready, the offer goes out with the initial
+            // format list (RequestFormatList) instead.
+            if !ready && !formats.is_empty() {
+                return Ok(Vec::new());
+            }
+            cliprdr_frames(stage, |c| c.initiate_copy(&formats))
+        }
+        ClipAction::Fetch(format) => cliprdr_frames(stage, |c| c.initiate_paste(format)),
+        ClipAction::Reply(response) => cliprdr_frames(stage, |c| c.submit_format_data(*response)),
+        ClipAction::ToLocal(text) => {
+            emit(Output::ClipboardText(text));
+            Ok(Vec::new())
+        }
+        ClipAction::Nothing => Ok(Vec::new()),
+    }
+}
+
 fn to_operation(ev: Input) -> Option<Operation> {
     Some(match ev {
         Input::MouseMove { x, y } => Operation::MouseMove(MousePosition { x, y }),
@@ -437,7 +513,7 @@ fn to_operation(ev: Input) -> Option<Operation> {
                 Operation::UnicodeKeyReleased(ch)
             }
         }
-        Input::ReleaseAll | Input::Resize { .. } | Input::Close => return None,
+        Input::ReleaseAll | Input::Resize { .. } | Input::ClipboardText(_) | Input::Close => return None,
     })
 }
 

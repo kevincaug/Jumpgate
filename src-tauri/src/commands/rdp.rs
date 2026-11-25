@@ -119,6 +119,7 @@ pub async fn rdp_open(
         height: h,
         scale_factor: if conn.rdp.width.is_some() { 100 } else { scale_factor.clamp(100, 500) },
         client_name: hostname(),
+        clipboard: conn.rdp.clipboard,
     };
 
     let (input_tx, input_rx) = mpsc::unbounded_channel::<Input>();
@@ -186,6 +187,7 @@ pub async fn rdp_open(
                     Output::PointerHidden => send_json(&ev, json!({ "type": "pointer", "mode": "hidden" })),
                     Output::PointerPosition { .. } => {}
                     Output::ResizeUnsupported => send_json(&ev, json!({ "type": "resizeUnsupported" })),
+                    Output::ClipboardText(text) => send_json(&ev, json!({ "type": "clipboard", "text": text })),
                 };
                 // From here on, closing the input channel ends the session.
                 let result = ca_rdp::run(connected, input_rx, emit).await;
@@ -254,6 +256,7 @@ pub enum InputEvent {
     Char { ch: char, down: bool },
     ReleaseAll,
     Resize { width: u16, height: u16 },
+    Clipboard { text: String },
 }
 
 #[tauri::command]
@@ -269,6 +272,7 @@ pub async fn rdp_input(state: State<'_, AppState>, session_id: String, events: V
             InputEvent::Char { ch, down } => Input::Unicode { ch, down },
             InputEvent::ReleaseAll => Input::ReleaseAll,
             InputEvent::Resize { width, height } => Input::Resize { width, height },
+            InputEvent::Clipboard { text } => Input::ClipboardText(text),
         };
         if r.input.send(input).is_err() {
             bail_cmd!("the session has ended");

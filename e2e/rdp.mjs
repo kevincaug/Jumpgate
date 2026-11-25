@@ -39,6 +39,41 @@ try {
   step("keyboard input reaches the remote desktop");
 
   const viaConnected = `return [...document.querySelectorAll('.tab')].some(t => t.textContent.includes('xrdp via ssh') && t.querySelector('.status-dot.connected'))`;
+  // Clipboard sharing. Keys are sent as synthetic events with explicit codes
+  // (US layout) so shifted characters are deterministic.
+  const typeCodes = (text) => s.exec(`
+    const c = document.querySelector('.tab-pane:not(.hidden) canvas.rdp-canvas');
+    const map = {'|':['Backslash',1],'>':['Period',1],'_':['Minus',1],'-':['Minus',0],'.':['Period',0],'/':['Slash',0],' ':['Space',0],'\\n':['Enter',0]};
+    const send = (type, code, shift) => c.dispatchEvent(new KeyboardEvent(type, {code, key: '', shiftKey: shift, bubbles: true, cancelable: true}));
+    for (const ch of arguments[0]) {
+      let [code, shift] = map[ch] ?? (/[a-z]/.test(ch) ? ['Key' + ch.toUpperCase(), 0] : /[0-9]/.test(ch) ? ['Digit' + ch, 0] : [null, 0]);
+      if (!code) throw new Error('no code for ' + ch);
+      if (shift) send('keydown', 'ShiftLeft', true);
+      send('keydown', code, !!shift); send('keyup', code, !!shift);
+      if (shift) send('keyup', 'ShiftLeft', false);
+    }`, [text]);
+  const readLocal = () => s.exec(`return window.__TAURI_INTERNALS__.invoke('plugin:clipboard-manager|read_text').catch(() => null)`);
+  await typeCodes("echo -n from-remote-9 | xclip -selection clipboard\n");
+  await s.waitFor(`return window.__TAURI_INTERNALS__.invoke('plugin:clipboard-manager|read_text').then(t => t === 'from-remote-9', () => false)`, "remote copy on the local clipboard", 15000);
+  step("text copied on the server lands on the local clipboard");
+
+  const clipFile = `/tmp/ca-e2e-clip-${process.pid}.txt`;
+  await s.exec(`return window.__TAURI_INTERNALS__.invoke('plugin:clipboard-manager|write_text', { text: 'from-local-5' })`);
+  if ((await readLocal()) !== "from-local-5") throw new Error("could not set the local clipboard");
+  // Refocusing the session is what offers the local clipboard to the server.
+  await s.exec(`const c=document.querySelector('.tab-pane:not(.hidden) canvas.rdp-canvas'); c.blur(); c.focus();`);
+  await new Promise((r) => setTimeout(r, 800));
+  await typeCodes(`xclip -o -selection clipboard > ${clipFile}\n`);
+  const fs = await import("node:fs");
+  let pasted = "";
+  for (let i = 0; i < 50 && !pasted; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    try { pasted = fs.readFileSync(clipFile, "utf8"); } catch {}
+  }
+  try { fs.unlinkSync(clipFile); } catch {}
+  if (pasted !== "from-local-5") throw new Error(`server pasted ${JSON.stringify(pasted)}`);
+  step("text on the local clipboard pastes on the server");
+
   // RDP through an SSH jump host chain (gateway 'via jump', which itself goes through 'local sshd').
   await s.exec(`[...document.querySelectorAll('.tree-row')].find(e=>e.textContent.includes('xrdp via ssh')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
   await s.waitFor(`return document.querySelector('.modal')?.textContent.includes('Log in to xrdp via ssh')`, "rdp password prompt (gateway)");

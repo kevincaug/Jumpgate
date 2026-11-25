@@ -225,7 +225,7 @@ pub enum RdpResizeMode {
     Fixed,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RdpSettings {
     pub domain: Option<String>,
@@ -235,6 +235,19 @@ pub struct RdpSettings {
     pub clipboard: bool,
     /// Skip the certificate prompt for this connection.
     pub ignore_certificate: bool,
+}
+
+impl Default for RdpSettings {
+    fn default() -> Self {
+        Self {
+            domain: None,
+            width: None,
+            height: None,
+            resize_mode: RdpResizeMode::default(),
+            clipboard: true,
+            ignore_certificate: false,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,5 +325,6 @@ mod tests {
         assert_eq!(doc.version, DOCUMENT_VERSION);
         assert_eq!(doc.connections[0].effective_port(), 22);
         assert_eq!(doc.connections[0].ssh.term, "xterm-256color");
+        assert!(doc.connections[0].rdp.clipboard, "clipboard sharing is on unless turned off");
     }
 }
