@@ -1,0 +1,22 @@
+[package]
+name = "ca-ssh"
+description = "SSH sessions, jump hosts, SFTP and port forwarding for ConnectAggregator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+async-trait.workspace = true
+uuid.workspace = true
+russh.workspace = true
+russh-sftp.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

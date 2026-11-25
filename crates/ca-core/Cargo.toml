@@ -1,0 +1,21 @@
+[package]
+name = "ca-core"
+description = "Connection documents, credential vault and importers for ConnectAggregator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+base64 = "0.22"
+keyring = "4"
+
+[dev-dependencies]
+tempfile = "3"
