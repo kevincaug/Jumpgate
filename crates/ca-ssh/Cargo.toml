@@ -3,7 +3,6 @@ name = "ca-ssh"
 description = "SSH sessions, jump hosts, SFTP and port forwarding for ConnectAggregator"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
