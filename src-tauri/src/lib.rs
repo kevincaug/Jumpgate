@@ -1,0 +1,60 @@
+mod commands;
+mod error;
+mod hops;
+mod prompts;
+mod state;
+
+use tauri::Manager;
+use tracing_subscriber::EnvFilter;
+
+use commands::{doc, sftp, ssh, vault};
+
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,russh=warn")))
+        .try_init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            // CONNECTAGGREGATOR_DATA_DIR allows a portable / test data folder.
+            let data_dir = match std::env::var_os("CONNECTAGGREGATOR_DATA_DIR") {
+                Some(d) => d.into(),
+                None => app.path().app_data_dir()?,
+            };
+            std::fs::create_dir_all(&data_dir)?;
+            tracing::info!("data folder: {}", data_dir.display());
+            app.manage(state::AppState::load(app.handle().clone(), data_dir)?);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            doc::app_info,
+            doc::doc_load,
+            doc::doc_save,
+            vault::vault_status,
+            vault::vault_create,
+            vault::vault_unlock,
+            vault::vault_lock,
+            vault::vault_change_password,
+            vault::secret_status,
+            vault::secret_update,
+            vault::prompt_respond,
+            ssh::ssh_open,
+            ssh::ssh_input,
+            ssh::ssh_resize,
+            ssh::session_close,
+            ssh::tunnel_list,
+            ssh::tunnel_set,
+            sftp::sftp_home,
+            sftp::sftp_list,
+            sftp::sftp_mkdir,
+            sftp::sftp_rename,
+            sftp::sftp_remove,
+            sftp::sftp_download,
+            sftp::sftp_upload,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ConnectAggregator");
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ca-core", "crates/ca-ssh"]
+members = ["src-tauri", "crates/ca-core", "crates/ca-ssh"]
 
 [workspace.package]
 version = "0.1.0"
@@ -26,3 +26,9 @@ russh-sftp = "4"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Argon2 is painfully slow unoptimised; keep vault unlock fast in dev builds.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
