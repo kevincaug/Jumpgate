@@ -1,0 +1,19 @@
+# End-to-end tests
+
+UI tests that drive the real desktop app through WebDriver
+([tauri-driver](https://v2.tauri.app/develop/tests/webdriver/)) against real
+servers. They run on Linux only (WebKitGTK); Windows and macOS are covered by
+the CI builds.
+
+```sh
+sudo E2E_WORK=/tmp/ca-e2e ./e2e/setup-servers.sh   # OpenSSH :2222 + xrdp :3389, user tester/testpass123
+cargo install tauri-driver --locked
+npx tauri build --debug --no-bundle
+E2E_WORK=/tmp/ca-e2e ./e2e/run.sh                   # screenshots land in $E2E_WORK/shots
+```
+
+| Script | Covers |
+| --- | --- |
+| `smoke.mjs` | tree, host-key and password prompts, terminal I/O, tunnels, SFTP, jump host with key, editor, vault |
+| `rdp.mjs` | RDP certificate prompt, desktop rendering, keyboard input, RDP through a two-hop SSH gateway |
+| `import.mjs` | import dialog, mRemoteNG import with an encrypted password |

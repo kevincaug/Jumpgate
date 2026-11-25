@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Sets up throwaway test servers on a Linux dev box / container (needs root):
+#   - user "tester" / password "testpass123"
+#   - OpenSSH on 127.0.0.1:2222 with password + key auth and TCP forwarding
+#   - xrdp on 127.0.0.1:3389 with an xterm session
+# Keys and config go to $E2E_WORK (default: /tmp/ca-e2e).
+set -euo pipefail
+WORK=${E2E_WORK:-/tmp/ca-e2e}
+mkdir -p "$WORK/sshd"
+export DEBIAN_FRONTEND=noninteractive
+apt-get install -y -qq openssh-server xrdp xorgxrdp xterm x11-xserver-utils xvfb webkit2gtk-driver >/dev/null
+
+id tester >/dev/null 2>&1 || useradd -m -s /bin/bash tester
+echo 'tester:testpass123' | chpasswd
+cd "$WORK/sshd"
+[ -f host_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f host_ed25519
+[ -f client_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f client_ed25519
+[ -f client_enc ] || ssh-keygen -q -t ed25519 -N 'keypass' -f client_enc
+install -d -m 700 -o tester -g tester /home/tester/.ssh
+cat client_ed25519.pub client_enc.pub > /home/tester/.ssh/authorized_keys
+chown tester:tester /home/tester/.ssh/authorized_keys && chmod 600 /home/tester/.ssh/authorized_keys
+cat > sshd_config <<CFG
+Port 2222
+ListenAddress 127.0.0.1
+HostKey $WORK/sshd/host_ed25519
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AllowTcpForwarding yes
+UsePAM yes
+PidFile $WORK/sshd/sshd.pid
+Subsystem sftp internal-sftp
+CFG
+mkdir -p /run/sshd
+pkill -f "sshd -f $WORK/sshd/sshd_config" || true
+/usr/sbin/sshd -f sshd_config -E "$WORK/sshd/sshd.log"
+
+printf '#!/bin/sh\nxsetroot -solid steelblue\nexec xterm -geometry 90x28+20+20\n' > /home/tester/.xsession
+chmod +x /home/tester/.xsession && chown tester:tester /home/tester/.xsession
+chmod 644 /etc/ssl/private/ssl-cert-snakeoil.key 2>/dev/null || true
+mkdir -p /run/xrdp && chown xrdp /run/xrdp 2>/dev/null || true
+pkill xrdp || true; pkill xrdp-sesman || true; sleep 0.5
+/usr/sbin/xrdp-sesman && /usr/sbin/xrdp
+echo "servers ready; keys in $WORK/sshd"
