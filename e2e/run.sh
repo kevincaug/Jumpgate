@@ -26,4 +26,6 @@ E2E_SAMPLE="$ROOT/e2e/fixtures/confCons.xml" run import import.mjs
 run creds credentials.mjs
 run logins logins.mjs
 run settings settings.mjs
+rm -rf "$WORK/logs" && mkdir -p "$WORK/logs"
+E2E_LOGDIR="$WORK/logs" run extras extras.mjs
 echo "screenshots in $WORK/shots"

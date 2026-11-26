@@ -84,6 +84,8 @@ pub struct SshSession {
     pub reader: AbortHandle,
     pub tunnels: tokio::sync::Mutex<HashMap<Uuid, TunnelState>>,
     pub sftp: tokio::sync::Mutex<Option<Arc<SftpClient>>>,
+    /// Where terminal output is being recorded, if anywhere.
+    pub log: Arc<std::sync::Mutex<Option<crate::logging::SessionLog>>>,
 }
 
 #[derive(Default)]

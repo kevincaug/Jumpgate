@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { folderPath, gatewayCandidates } from "../lib/tree";
 import { DEFAULT_PORT, newId, type Connection, type Document, type Tunnel, type TunnelKind } from "../lib/types";
+import type { TermScheme } from "../lib/terminalSchemes";
+import { ColorPicker } from "./ColorPicker";
 import { Modal } from "./Modal";
 
 interface Props {
@@ -10,6 +12,8 @@ interface Props {
   onSave: (c: Connection) => void;
   onCancel: () => void;
   onManageCredentials: () => void;
+  /** Terminal colour schemes (built-in and custom) for the per-connection override. */
+  schemes: TermScheme[];
 }
 
 type Section = "general" | "ssh" | "rdp" | "tunnels" | "notes";
@@ -19,7 +23,7 @@ const numOrNull = (v: string): number | null => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 
-export function ConnectionEditor({ doc, initial, isNew, onSave, onCancel, onManageCredentials }: Props) {
+export function ConnectionEditor({ doc, initial, isNew, onSave, onCancel, onManageCredentials, schemes }: Props) {
   const [c, setC] = useState<Connection>(initial);
   const [section, setSection] = useState<Section>("general");
   const set = (patch: Partial<Connection>) => setC((prev) => ({ ...prev, ...patch }));
@@ -138,6 +142,8 @@ export function ConnectionEditor({ doc, initial, isNew, onSave, onCancel, onMana
               <input type="text" value={c.rdp.domain ?? ""} placeholder="optional" onChange={(e) => setRdp({ domain: e.target.value || null })} />
             </>
           )}
+          <label>Colour</label>
+          <ColorPicker value={c.color} onChange={(color) => set({ color })} noneLabel="Use the folder's colour" />
           <label>Connect through</label>
           <select value={c.gatewayId ?? ""} onChange={(e) => set({ gatewayId: e.target.value || null })}>
             <option value="">Direct connection</option>
@@ -167,6 +173,17 @@ export function ConnectionEditor({ doc, initial, isNew, onSave, onCancel, onMana
             placeholder="14"
             onChange={(e) => setSsh({ fontSize: numOrNull(e.target.value) })}
           />
+          <label>Colour scheme</label>
+          <select value={c.ssh.scheme ?? ""} onChange={(e) => setSsh({ scheme: e.target.value || null })}>
+            <option value="">Use the app setting (light/dark)</option>
+            {schemes.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <span />
+          <span className="hint">For example a red-tinted scheme for production servers.</span>
           <label>Keep-alive (s)</label>
           <input
             type="number"

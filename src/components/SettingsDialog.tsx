@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState, type ReactNode } from "react";
 import { allSchemes, schemeById, type AppSettings, type CursorStyle, type TerminalSettings } from "../lib/settings";
 import type { Theme, ThemeMode } from "../lib/theme";
+import { importSchemes } from "../lib/schemeImport";
 import { BUILTIN_SCHEMES, type TermScheme } from "../lib/terminalSchemes";
 import { Modal } from "./Modal";
 import { SchemeEditor } from "./SchemeEditor";
@@ -13,6 +15,7 @@ interface Props {
   theme: Theme;
   onChange: (s: AppSettings) => void;
   onClose: () => void;
+  notify: (text: string, error?: boolean) => void;
 }
 
 type Section = "appearance" | "terminal";
@@ -84,7 +87,7 @@ function Segmented<T extends string>({
 }
 
 /** App preferences. Changes apply (and are saved) immediately. */
-export function SettingsDialog({ settings, theme, onChange, onClose }: Props) {
+export function SettingsDialog({ settings, theme, onChange, onClose, notify }: Props) {
   const [section, setSection] = useState<Section>("appearance");
   const [fonts, setFonts] = useState<string[] | null>(null);
   const [editing, setEditing] = useState<{ mode: Mode; scheme: TermScheme; isNew: boolean } | null>(null);
@@ -175,6 +178,40 @@ export function SettingsDialog({ settings, theme, onChange, onClose }: Props) {
         <button onClick={() => customize(mode)}>{schemeById(t, t[key]).builtin ? "Customize…" : "Edit…"}</button>
       </div>
     );
+  };
+
+  const importFiles = async () => {
+    const picked = await open({
+      title: "Import colour schemes",
+      multiple: true,
+      filters: [{ name: "iTerm2 or Windows Terminal schemes", extensions: ["itermcolors", "json"] }],
+    });
+    const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    if (!paths.length) return;
+    const taken = new Set(allSchemes(t).map((s) => s.name.toLowerCase()));
+    const added: TermScheme[] = [];
+    for (const path of paths) {
+      try {
+        const text = await invoke<string>("read_text_file", { path });
+        for (const s of importSchemes(path, text)) {
+          let name = s.name;
+          for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${s.name} (${n})`;
+          taken.add(name.toLowerCase());
+          added.push({ ...s, name });
+        }
+      } catch (e) {
+        notify(`${path.split(/[\\/]/).pop()}: ${e instanceof Error ? e.message : String(e)}`, true);
+      }
+    }
+    if (added.length) {
+      setTerminal({ customSchemes: [...t.customSchemes, ...added] });
+      notify(`Imported ${added.map((s) => `“${s.name}”`).join(", ")}. Pick them under light or dark mode colours.`);
+    }
+  };
+
+  const chooseLogDir = async () => {
+    const dir = await open({ title: "Folder for session logs", directory: true, multiple: false });
+    if (typeof dir === "string") setTerminal({ logDir: dir });
   };
 
   const fontOptions = fonts ?? [];
@@ -279,9 +316,30 @@ export function SettingsDialog({ settings, theme, onChange, onClose }: Props) {
             <label>Dark mode colours</label>
             {schemeSelect("dark")}
             <span />
+            <div className="row" style={{ alignItems: "flex-start" }}>
+              <span className="hint" style={{ flex: 1 }}>
+                Terminals switch scheme with the app theme. Pick the same scheme twice to always use it.
+                {allSchemes(t).length > BUILTIN_SCHEMES.length ? "" : " Use Customize… to make your own."}
+              </span>
+              <button onClick={importFiles} title="iTerm2 .itermcolors files or Windows Terminal schemes / settings.json">
+                Import schemes…
+              </button>
+            </div>
+            <label>Session logs</label>
+            <div className="row">
+              <input
+                type="text"
+                aria-label="Session log folder"
+                placeholder="Off: record sessions one by one from the terminal toolbar"
+                value={t.logDir ?? ""}
+                onChange={(e) => setTerminal({ logDir: e.target.value.trim() ? e.target.value : null })}
+              />
+              <button onClick={chooseLogDir}>Choose…</button>
+            </div>
+            <span />
             <span className="hint">
-              Terminals switch scheme with the app theme. Pick the same scheme twice to always use it.
-              {allSchemes(t).length > BUILTIN_SCHEMES.length ? "" : " Use Customize… to make your own."}
+              With a folder set, every SSH session you open from now on is recorded there as a text file. Use Record in a
+              terminal's toolbar for a single session.
             </span>
           </div>
           <div className="preview-pair">

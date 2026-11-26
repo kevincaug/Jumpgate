@@ -1,3 +1,4 @@
+import { save } from "@tauri-apps/plugin-dialog";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { FitAddon } from "@xterm/addon-fit";
@@ -8,8 +9,10 @@ import "@xterm/xterm/css/xterm.css";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { AppearanceContext } from "../lib/appearance";
-import { activeScheme, fontStack } from "../lib/settings";
+import { activeScheme, fontStack, schemeById } from "../lib/settings";
+import { isAdhoc } from "../lib/quickConnect";
 import { xtermTheme } from "../lib/terminalSchemes";
+import type { Snippet } from "../lib/types";
 import type { Connection, TunnelStatus } from "../lib/types";
 import { SftpPanel } from "./SftpPanel";
 
@@ -22,13 +25,33 @@ interface Props {
   onStatus: (s: SessionStatus) => void;
   onReconnect: () => void;
   notify: (msg: string, error?: boolean) => void;
+  /** Colour tag of the connection, shown on the toolbar. */
+  tagColor?: string | null;
+  /** Shown when the tab has several panes. */
+  onClosePane?: () => void;
+  /** Typed input goes here instead of only this session (typing into all panes). */
+  onInput?: (data: string) => void;
+  broadcasting?: boolean;
+  snippets?: Snippet[];
+  onManageSnippets?: () => void;
 }
+
+/** Local time as 2026-11-26_14-05-09, for file names. */
+function stamp(d = new Date()) {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+}
+
+const safeName = (s: string) => s.replace(/[^A-Za-z0-9._@-]+/g, "_").replace(/^_+|_+$/g, "") || "session";
 
 
 
 const isMac = navigator.platform.toUpperCase().includes("MAC");
 
-export function TerminalTab({ sessionId, connection, active, onStatus, onReconnect, notify }: Props) {
+export function TerminalTab(props: Props) {
+  const { sessionId, connection, active, onStatus, onReconnect, notify, tagColor, broadcasting, snippets = [], onManageSnippets, onClosePane } = props;
+  const onInputRef = useRef(props.onInput);
+  onInputRef.current = props.onInput;
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -36,10 +59,12 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
   const [error, setError] = useState<string | null>(null);
   const [showFiles, setShowFiles] = useState(false);
   const [tunnelsOpen, setTunnelsOpen] = useState(false);
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [recording, setRecording] = useState<string | null>(null);
   const [tunnels, setTunnels] = useState<TunnelStatus[]>([]);
   const statusRef = useRef(status);
   const { theme, terminal: look } = useContext(AppearanceContext);
-  const scheme = activeScheme(look, theme);
+  const scheme = connection.ssh.scheme ? schemeById(look, connection.ssh.scheme) : activeScheme(look, theme);
   const fontSize = connection.ssh.fontSize ?? look.fontSize;
 
   const updateStatus = useCallback(
@@ -106,7 +131,8 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
     });
 
     const input = term.onData((data) => {
-      if (statusRef.current === "connected") void api.sshInput(sessionId, data).catch(() => {});
+      if (onInputRef.current) onInputRef.current(data);
+      else if (statusRef.current === "connected") void api.sshInput(sessionId, data).catch(() => {});
     });
     const resize = term.onResize(({ cols, rows }) => {
       if (statusRef.current === "connected") void api.sshResize(sessionId, cols, rows).catch(() => {});
@@ -129,6 +155,7 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
           }
           if (ev.type === "connected") void refreshTunnels();
         },
+        isAdhoc(connection) ? connection : undefined,
       )
       .then(() => {
         if (disposed) return;
@@ -146,6 +173,7 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
 
     return () => {
       disposed = true;
+      void api.sessionLogStop(sessionId).catch(() => {});
       input.dispose();
       resize.dispose();
       void api.sessionClose(sessionId);
@@ -215,6 +243,52 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
     }
   }, [active]);
 
+  // With a log folder set, sessions record from the moment they connect.
+  // (Sessions already open when the folder is set are left alone.)
+  const logDirRef = useRef(look.logDir);
+  logDirRef.current = look.logDir;
+  useEffect(() => {
+    const logDir = logDirRef.current;
+    if (status !== "connected" || !logDir || recording) return;
+    const sep = logDir.includes("\\") && !logDir.includes("/") ? "\\" : "/";
+    const path = `${logDir.replace(/[\\/]+$/, "")}${sep}${safeName(connection.name || connection.host)}-${stamp()}.log`;
+    void startRecording(path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  async function startRecording(path: string) {
+    const header = `# ${connection.name || connection.host} (${connection.username ? connection.username + "@" : ""}${connection.host}) — recorded ${new Date().toLocaleString()}`;
+    try {
+      await api.sessionLogStart(sessionId, path, header);
+      setRecording(path);
+    } catch (e) {
+      notify(`Could not record the session: ${errorText(e)}`, true);
+    }
+  }
+
+  const toggleRecording = async () => {
+    if (recording) {
+      await api.sessionLogStop(sessionId).catch(() => {});
+      notify(`Session saved to ${recording}`);
+      setRecording(null);
+      return;
+    }
+    const path = await save({
+      title: "Record this session to",
+      defaultPath: `${safeName(connection.name || connection.host)}-${stamp()}.log`,
+      filters: [{ name: "Log", extensions: ["log", "txt"] }],
+    });
+    if (path) await startRecording(path);
+  };
+
+  const sendSnippet = (s: Snippet) => {
+    const text = s.text.replace(/\r?\n/g, "\r") + (s.run ? "\r" : "");
+    if (onInputRef.current) onInputRef.current(text);
+    else void api.sshInput(sessionId, text).catch(() => {});
+    setSnippetsOpen(false);
+    termRef.current?.focus();
+  };
+
   const toggleTunnel = async (t: TunnelStatus) => {
     try {
       await api.tunnelSet(sessionId, t.id, !t.active);
@@ -229,7 +303,7 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
 
   return (
     <>
-      <div className="session-toolbar">
+      <div className="session-toolbar" style={tagColor ? { boxShadow: `inset 4px 0 0 ${tagColor}` } : undefined}>
         <span className={"status-dot " + status} />
         <span className="info">
           {status === "connecting" ? "Connecting to " : ""}
@@ -243,12 +317,32 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
             Reconnect
           </button>
         )}
+        {broadcasting && <span className="broadcast-badge">Typing into all panes</span>}
+        <button
+          className={"small" + (recording ? " recording" : "")}
+          disabled={status !== "connected" && !recording}
+          title={recording ? `Recording to ${recording}. Click to stop.` : "Record the output of this session to a file"}
+          onClick={toggleRecording}
+        >
+          {recording ? "■ Stop recording" : "● Record"}
+        </button>
+        <button
+          className={"small" + (snippetsOpen ? " toggled" : "")}
+          disabled={status !== "connected"}
+          onClick={() => {
+            setSnippetsOpen((o) => !o);
+            setTunnelsOpen(false);
+          }}
+        >
+          Snippets
+        </button>
         {hasTunnels && (
           <button
             className={"small" + (tunnelsOpen ? " toggled" : "")}
             disabled={status !== "connected"}
             onClick={() => {
               setTunnelsOpen((o) => !o);
+              setSnippetsOpen(false);
               void refreshTunnels();
             }}
           >
@@ -262,7 +356,35 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
         >
           Files
         </button>
+        {onClosePane && (
+          <button className="small ghost" title="Close this pane" aria-label="Close pane" onClick={onClosePane}>
+            ×
+          </button>
+        )}
       </div>
+      {snippetsOpen && status === "connected" && (
+        <div className="popover snippets-popover">
+          {snippets.length === 0 && <div className="hint" style={{ padding: 4 }}>No snippets yet.</div>}
+          {snippets.map((s) => (
+            <button key={s.id} className="snippet-item" title={s.text} onClick={() => sendSnippet(s)}>
+              <span className="label">{s.name}</span>
+              <span className="sub mono">{s.text.split("\n")[0]}</span>
+            </button>
+          ))}
+          {onManageSnippets && (
+            <button
+              className="small ghost"
+              style={{ marginTop: 4 }}
+              onClick={() => {
+                setSnippetsOpen(false);
+                onManageSnippets();
+              }}
+            >
+              Manage snippets…
+            </button>
+          )}
+        </div>
+      )}
       {tunnelsOpen && status === "connected" && (
         <div className="popover">
           {tunnels.map((t) => (
@@ -281,7 +403,10 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
           className="terminal-host"
           ref={hostRef}
           style={{ background: scheme.colors.background }}
-          onMouseDown={() => setTunnelsOpen(false)}
+          onMouseDown={() => {
+            setTunnelsOpen(false);
+            setSnippetsOpen(false);
+          }}
         />
         {showFiles && status === "connected" && <SftpPanel sessionId={sessionId} notify={notify} />}
       </div>

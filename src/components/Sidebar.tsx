@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { buildTree, type TreeNode } from "../lib/tree";
+import { buildTree, effectiveColor, folderColor, type TreeNode } from "../lib/tree";
 import type { Connection, Document, Folder, Protocol } from "../lib/types";
 import type { MenuItem, MenuState } from "./ContextMenu";
 
@@ -13,6 +13,9 @@ export interface TreeActions {
   renameFolder: (f: Folder) => void;
   deleteFolder: (f: Folder) => void;
   move: (itemId: string, parentId: string | null) => void;
+  toggleFavorite: (c: Connection) => void;
+  /** Open the search / quick connect palette. */
+  search: () => void;
 }
 
 interface Props {
@@ -21,6 +24,8 @@ interface Props {
   openMenu: (m: MenuState) => void;
   footer: ReactNode;
   width: number;
+  /** Recently opened connection ids, newest first. */
+  recent: string[];
 }
 
 const EXPANDED_KEY = "ca.expandedFolders";
@@ -33,7 +38,28 @@ function loadExpanded(): Set<string> {
   }
 }
 
-export function Sidebar({ doc, actions, openMenu, footer, width }: Props) {
+const SECTIONS_KEY = "ca.collapsedSections";
+
+export function Sidebar({ doc, actions, openMenu, footer, width, recent }: Props) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? "[]"));
+    } catch {
+      return new Set();
+    }
+  });
+  const toggleSection = (name: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      try {
+        localStorage.setItem(SECTIONS_KEY, JSON.stringify([...next]));
+      } catch {
+        /* not remembered */
+      }
+      return next;
+    });
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(loadExpanded);
@@ -72,7 +98,7 @@ export function Sidebar({ doc, actions, openMenu, footer, width }: Props) {
       items: [
         ...newItems(f.id),
         "separator",
-        { label: "Rename…", onClick: () => actions.renameFolder(f) },
+        { label: "Edit folder…", onClick: () => actions.renameFolder(f) },
         { label: "Delete folder…", danger: true, onClick: () => actions.deleteFolder(f) },
       ],
     });
@@ -87,6 +113,7 @@ export function Sidebar({ doc, actions, openMenu, footer, width }: Props) {
       y: e.clientY,
       items: [
         { label: "Connect", onClick: () => actions.connect(c) },
+        { label: c.favorite ? "Remove from favourites" : "Add to favourites", onClick: () => actions.toggleFavorite(c) },
         "separator",
         { label: "Edit…", onClick: () => actions.edit(c) },
         { label: "Duplicate", onClick: () => actions.duplicate(c) },
@@ -145,39 +172,68 @@ export function Sidebar({ doc, actions, openMenu, footer, width }: Props) {
               {...dropProps(f.id)}
             >
               <span className="twisty">{open ? "▾" : "▸"}</span>
-              <span className="icon-folder">■</span>
+              <span className="icon-folder" style={folderColor(doc, f.id) ? { color: folderColor(doc, f.id)! } : undefined}>
+                ■
+              </span>
               <span className="label">{f.name}</span>
             </div>
             {open && render(n.children, depth + 1)}
           </div>
         );
       }
-      const c = n.connection;
-      return (
+      return connectionRow(n.connection, depth, "");
+    });
+
+  const connectionRow = (c: Connection, depth: number, keyPrefix: string) => {
+    const pad = { paddingLeft: 8 + depth * 16 };
+    const tag = effectiveColor(doc, c);
+    const rowId = keyPrefix + c.id;
+    return (
         <div
-          key={c.id}
-          className={"tree-row" + (selected === c.id ? " selected" : "")}
+          key={rowId}
+          className={"tree-row" + (selected === rowId ? " selected" : "")}
           style={pad}
           title={`${c.host}${c.port ? ":" + c.port : ""}`}
-          onClick={() => setSelected(c.id)}
+          onClick={() => setSelected(rowId)}
           onDoubleClick={() => actions.connect(c)}
           onKeyDown={(e) => e.key === "Enter" && actions.connect(c)}
           onContextMenu={(e) => connMenu(e, c)}
           tabIndex={0}
           {...dragProps(c.id)}
         >
-          <span className="twisty" />
+          <span className="twisty">{tag && <span className="tag-dot" style={{ background: tag, display: "inline-block" }} />}</span>
           <span className={"badge " + c.protocol}>{c.protocol.toUpperCase()}</span>
           <span className="label">{c.name || c.host}</span>
           {c.name && c.host && <span className="sub">{c.host}</span>}
         </div>
-      );
-    });
+    );
+  };
+
+  const favourites = doc.connections
+    .filter((c) => c.favorite)
+    .sort((a, b) => (a.name || a.host).localeCompare(b.name || b.host, undefined, { sensitivity: "base" }));
+  const recents = recent.map((id) => doc.connections.find((c) => c.id === id)).filter((c): c is Connection => !!c);
+  const section = (name: string, list: Connection[]) =>
+    list.length > 0 &&
+    !query && (
+      <div className="side-section" key={name} data-section={name}>
+        <div className="side-section-title" onClick={() => toggleSection(name)}>
+          <span className="twisty">{collapsed.has(name) ? "▸" : "▾"}</span>
+          {name}
+        </div>
+        {!collapsed.has(name) && list.map((c) => connectionRow(c, 0, name + ":"))}
+      </div>
+    );
 
   return (
     <aside className="sidebar" style={{ width }}>
       <div className="sidebar-header">
         <input type="search" placeholder="Search connections" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <button className="icon" title="Search and quick connect (Ctrl/⌘ K)" aria-label="Search and quick connect" onClick={actions.search}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+            <path d="M13 2 4 14h7l-1 8 9-12h-7z" />
+          </svg>
+        </button>
         <button
           className="icon"
           title="New…"
@@ -189,6 +245,8 @@ export function Sidebar({ doc, actions, openMenu, footer, width }: Props) {
           +
         </button>
       </div>
+      {section("Favourites", favourites)}
+      {section("Recent", recents)}
       <div
         className={"sidebar-tree" + (dropTarget === "root" ? " drop-target" : "")}
         {...dropProps(null)}

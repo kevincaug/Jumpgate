@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeScheme, DEFAULT_SETTINGS, fontStack, normalizeSettings } from "./settings";
+import { activeScheme, DEFAULT_SETTINGS, fontStack, MAX_RECENT, normalizeSettings, pushRecent } from "./settings";
 
 describe("settings", () => {
   it("defaults when empty or broken", () => {
@@ -38,6 +38,14 @@ describe("settings", () => {
     const t = normalizeSettings({ terminal: { lightScheme: "gruvbox-light", darkScheme: "nord" } }).terminal;
     expect(activeScheme(t, "light").id).toBe("gruvbox-light");
     expect(activeScheme(t, "dark").id).toBe("nord");
+  });
+
+  it("keeps a short, unique recent list", () => {
+    expect(normalizeSettings({ recent: ["a", "b", "a", 3, "c"] }).recent).toEqual(["a", "b", "c"]);
+    let r: string[] = [];
+    for (let i = 0; i < 12; i++) r = pushRecent(r, `c${i}`);
+    expect(r.length).toBe(MAX_RECENT);
+    expect(pushRecent(r, "c5")[0]).toBe("c5");
   });
 
   it("puts a chosen font first with fallbacks", () => {

@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  Connection,
   DirEntry,
   Document,
   FieldUpdate,
@@ -50,14 +51,19 @@ export const api = {
     rows: number,
     onData: (bytes: Uint8Array) => void,
     onEvent: (ev: SessionEvent) => void,
+    /** A quick-connect connection that is not in the document. */
+    adhoc?: Connection,
   ) => {
     const channel = new Channel<ArrayBuffer | SessionEvent>();
     channel.onmessage = (msg) => {
       if (msg instanceof ArrayBuffer) onData(new Uint8Array(msg));
       else onEvent(msg);
     };
-    return invoke<void>("ssh_open", { sessionId, connectionId, cols, rows, onEvent: channel });
+    return invoke<void>("ssh_open", { sessionId, connectionId, cols, rows, onEvent: channel, adhoc: adhoc ?? null });
   },
+  sessionLogStart: (sessionId: string, path: string, header: string) =>
+    invoke<void>("session_log_start", { sessionId, path, header }),
+  sessionLogStop: (sessionId: string) => invoke<void>("session_log_stop", { sessionId }),
   sshInput: (sessionId: string, data: string) => invoke<void>("ssh_input", { sessionId, data }),
   sshResize: (sessionId: string, cols: number, rows: number) => invoke<void>("ssh_resize", { sessionId, cols, rows }),
   sessionClose: (sessionId: string) => invoke<void>("session_close", { sessionId }),

@@ -279,6 +279,8 @@ struct LoginPromptData {
     /// The credential the login would be saved to; `None` means a new one.
     credential: Option<String>,
     vault: &'static str,
+    /// False for quick-connect sessions, which are not saved.
+    can_save: bool,
 }
 
 #[async_trait]
@@ -356,6 +358,7 @@ impl Interaction for SessionUi {
         let data = LoginPromptData {
             credential: self.target(hop).map(|t| t.name.clone()),
             vault: self.vault_state(),
+            can_save: self.hops.get(hop).is_some_and(|h| h.saved),
             prompt,
         };
         let v = self.broker.ask(&self.session_id, "login", data).await?;

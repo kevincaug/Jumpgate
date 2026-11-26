@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTree, credentialsUsedBy, deleteFolder, gatewayCandidates, moveItem } from "./tree";
+import { buildTree, credentialsUsedBy, deleteFolder, effectiveColor, folderColor, gatewayCandidates, moveItem } from "./tree";
 import { newConnection, type Document } from "./types";
 
 function sample(): Document {
@@ -52,6 +52,17 @@ describe("tree", () => {
     const doc = sample();
     expect(moveItem(doc, "f-prod", "f-db")).toBe(doc);
     expect(moveItem(doc, "f-db", null).folders.find((f) => f.id === "f-db")!.parentId).toBeNull();
+  });
+
+  it("inherits colour tags from folders unless set on the item", () => {
+    const doc = sample();
+    doc.folders.find((f) => f.id === "f-prod")!.color = "#e5484d";
+    const pg = doc.connections.find((c) => c.id === "c-pg")!;
+    expect(effectiveColor(doc, pg)).toBe("#e5484d");
+    expect(folderColor(doc, "f-db")).toBe("#e5484d");
+    pg.color = "#30a46c";
+    expect(effectiveColor(doc, pg)).toBe("#30a46c");
+    expect(effectiveColor(doc, doc.connections.find((c) => c.id === "c-win")!)).toBeNull();
   });
 
   it("excludes gateway loops and collects credentials along the chain", () => {

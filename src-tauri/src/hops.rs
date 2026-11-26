@@ -32,6 +32,8 @@ pub struct SaveTarget {
 /// user types there.
 #[derive(Clone)]
 pub struct HopInfo {
+    /// False for quick-connect connections, which exist only for the session.
+    pub saved: bool,
     pub connection_id: Uuid,
     pub connection_name: String,
     pub credential: Option<SaveTarget>,
@@ -46,6 +48,7 @@ pub fn hop_infos(doc: &Document, target_id: Uuid) -> Vec<HopInfo> {
     chain
         .into_iter()
         .map(|c| HopInfo {
+            saved: true,
             connection_id: c.id,
             connection_name: if c.name.trim().is_empty() { c.host.clone() } else { c.name.clone() },
             credential: c.credential_id.and_then(|id| doc.credential(id)).map(|cr| SaveTarget {

@@ -16,12 +16,18 @@ export interface TerminalSettings {
   lightScheme: string;
   darkScheme: string;
   customSchemes: TermScheme[];
+  /** Record every terminal session to this folder (null = off). */
+  logDir: string | null;
 }
 
 export interface AppSettings {
   theme: ThemeMode;
   terminal: TerminalSettings;
+  /** Recently opened connection ids, newest first. */
+  recent: string[];
 }
+
+export const MAX_RECENT = 8;
 
 export const DEFAULT_FONT_STACK = '"SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace';
 
@@ -34,9 +40,10 @@ export const DEFAULT_TERMINAL: TerminalSettings = {
   lightScheme: "default-light",
   darkScheme: "default-dark",
   customSchemes: [],
+  logDir: null,
 };
 
-export const DEFAULT_SETTINGS: AppSettings = { theme: "system", terminal: DEFAULT_TERMINAL };
+export const DEFAULT_SETTINGS: AppSettings = { theme: "system", terminal: DEFAULT_TERMINAL, recent: [] };
 
 const clamp = (v: unknown, lo: number, hi: number, dflt: number) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
@@ -75,8 +82,18 @@ export function normalizeSettings(raw: unknown): AppSettings {
       lightScheme: known(t.lightScheme, DEFAULT_TERMINAL.lightScheme),
       darkScheme: known(t.darkScheme, DEFAULT_TERMINAL.darkScheme),
       customSchemes,
+      logDir: typeof t.logDir === "string" && t.logDir.trim() ? t.logDir.trim() : null,
     },
+    recent: (Array.isArray(r.recent) ? r.recent : [])
+      .filter((x): x is string => typeof x === "string")
+      .filter((x, i, a) => a.indexOf(x) === i)
+      .slice(0, MAX_RECENT),
   };
+}
+
+/** Puts `id` first in the recent list. */
+export function pushRecent(recent: string[], id: string): string[] {
+  return [id, ...recent.filter((x) => x !== id)].slice(0, MAX_RECENT);
 }
 
 export function allSchemes(t: TerminalSettings): TermScheme[] {

@@ -108,7 +108,7 @@ export function PromptDialog({ prompt, tabTitle, onAnswer }: Props) {
       : unlocked
         ? "Save as a new credential"
         : "Remember the user name for this connection";
-    const submit = () => values[0].trim() && onAnswer({ username: values[0].trim(), password: values[1], save });
+    const submit = () => values[0].trim() && onAnswer({ username: values[0].trim(), password: values[1], save: d.canSave && save });
     return (
       <Modal
         title={<>Log in{context}</>}
@@ -141,12 +141,16 @@ export function PromptDialog({ prompt, tabTitle, onAnswer }: Props) {
             value={values[1]}
             onChange={(e) => setValues(([u]) => [u, e.target.value])}
           />
-          <span />
-          <label className="check">
-            <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
-            {saveLabel} once it works
-          </label>
-          {!unlocked && (
+          {d.canSave && (
+            <>
+              <span />
+              <label className="check">
+                <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
+                {saveLabel} once it works
+              </label>
+            </>
+          )}
+          {d.canSave && !unlocked && (
             <>
               <span />
               <span className="hint">

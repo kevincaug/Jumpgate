@@ -1,6 +1,7 @@
 mod commands;
 mod error;
 mod hops;
+mod logging;
 mod prompts;
 mod settings;
 mod state;
@@ -51,6 +52,9 @@ pub fn run() {
             ssh::session_close,
             ssh::tunnel_list,
             ssh::tunnel_set,
+            ssh::session_log_start,
+            ssh::session_log_stop,
+            ssh::read_text_file,
             import::import_preview,
             import::import_apply,
             import::default_ssh_config,

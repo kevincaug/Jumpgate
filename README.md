@@ -13,13 +13,25 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
 
 **Working now**
 
-- Connection tree with folders, search, drag and drop, duplicate
+- Connection tree with folders, search, drag and drop, duplicate; colour tags
+  on folders and connections (inherited by folder contents) shown in the tree,
+  tabs and session toolbar; Favourites and Recent sections
+- Search everything with Ctrl+Shift+K (⌘K on macOS): connections, snippets
+  and commands; type `user@host[:port]` (or `rdp://host`) to connect without
+  saving, and save it later from the tab menu
+- Split panes: a tab can show several sessions side by side or stacked
+  (tab menu: Split right / down / with another connection), with "Type into
+  all panes" to send the same keystrokes to every terminal in the tab
+- Snippets: saved commands sent from a terminal's toolbar or the search
+- Session logs: record a terminal to a text file (colour codes removed), or
+  set a folder to record every new session
 - Light and dark themes, or follow the system setting (Settings, gear icon at
   the bottom of the sidebar)
 - Terminal appearance: any installed monospace font, size, line spacing,
   cursor style; a colour scheme for light mode and one for dark mode (Solarized,
-  Dracula, Nord, Gruvbox, Tango, Campbell, …) that switch with the theme, and
-  your own schemes via a colour editor with live preview
+  Dracula, Nord, Gruvbox, Tango, Campbell, …) that switch with the theme, your
+  own schemes via a colour editor with live preview, schemes imported from
+  iTerm2 (`.itermcolors`) or Windows Terminal, and a scheme per connection
 - SSH terminal tabs (xterm.js): password, private key (OpenSSH, PEM, PuTTY
   `.ppk`, encrypted keys), keyboard-interactive / one-time codes
 - Host key verification with its own `known_hosts`, also trusting keys already

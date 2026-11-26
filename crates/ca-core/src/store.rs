@@ -77,7 +77,7 @@ mod tests {
         let mut doc = store.load().unwrap();
         assert!(doc.connections.is_empty());
 
-        doc.folders.push(Folder { id: uuid::Uuid::new_v4(), name: "Prod".into(), parent_id: None, sort: 0 });
+        doc.folders.push(Folder { id: uuid::Uuid::new_v4(), name: "Prod".into(), parent_id: None, sort: 0, color: None });
         store.save(&doc).unwrap();
         store.save(&doc).unwrap();
         assert_eq!(store.load().unwrap(), doc);

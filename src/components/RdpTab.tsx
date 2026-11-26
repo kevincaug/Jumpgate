@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "../lib/api";
+import { isAdhoc } from "../lib/quickConnect";
 import { scancodeFor } from "../lib/scancodes";
 import type { Connection } from "../lib/types";
 import type { SessionStatus } from "./TerminalTab";
@@ -13,6 +14,9 @@ interface Props {
   onStatus: (s: SessionStatus) => void;
   onReconnect: () => void;
   notify: (msg: string, error?: boolean) => void;
+  tagColor?: string | null;
+  /** Shown when the tab has several panes. */
+  onClosePane?: () => void;
 }
 
 type RdpEvent =
@@ -43,7 +47,7 @@ function scaleFor(dpr: number): number {
   return SCALES.reduce((best, s) => (Math.abs(s - want) < Math.abs(best - want) ? s : best), 100);
 }
 
-export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, notify }: Props) {
+export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, notify, tagColor, onClosePane }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<SessionStatus>("connecting");
@@ -173,6 +177,7 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
       height: size.height,
       scaleFactor: scaleFor(dpr.current),
       onEvent: channel,
+      adhoc: isAdhoc(connection) ? connection : null,
     })
       .then(() => {
         if (disposed) return;
@@ -271,7 +276,7 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
 
   return (
     <>
-      <div className="session-toolbar">
+      <div className="session-toolbar" style={tagColor ? { boxShadow: `inset 4px 0 0 ${tagColor}` } : undefined}>
         <span className={"status-dot " + status} />
         <span className="info">
           {status === "connecting" ? "Connecting to " : ""}
@@ -305,6 +310,11 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
         >
           Ctrl+Alt+Del
         </button>
+        {onClosePane && (
+          <button className="small ghost" title="Close this pane" aria-label="Close pane" onClick={onClosePane}>
+            ×
+          </button>
+        )}
       </div>
       <div
         ref={containerRef}
