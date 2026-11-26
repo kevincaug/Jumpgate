@@ -6,7 +6,7 @@ servers. They run on Linux only (WebKitGTK); Windows and macOS are covered by
 the CI builds.
 
 ```sh
-sudo E2E_WORK=/tmp/ca-e2e ./e2e/setup-servers.sh   # OpenSSH :2222 (+ :2223 keyboard-interactive only), xrdp :3389; user tester/testpass123
+sudo E2E_WORK=/tmp/ca-e2e ./e2e/setup-servers.sh   # OpenSSH :2222 (+ :2223 keyboard-interactive only), xrdp :3389, FreeRDP NLA :3390; user tester/testpass123
 cargo install tauri-driver --locked
 npx tauri build --debug --no-bundle
 E2E_WORK=/tmp/ca-e2e ./e2e/run.sh                   # screenshots land in $E2E_WORK/shots
@@ -17,4 +17,5 @@ E2E_WORK=/tmp/ca-e2e ./e2e/run.sh                   # screenshots land in $E2E_W
 | `smoke.mjs` | tree, host-key and password prompts, terminal I/O, tunnels, SFTP, jump host with key, editor, vault |
 | `rdp.mjs` | RDP certificate prompt, desktop rendering, keyboard input, clipboard both ways, RDP through a two-hop SSH gateway |
 | `import.mjs` | import dialog, mRemoteNG import with an encrypted password, Royal TS import with linked credentials |
+| `logins.mjs` | asking for a user name and password (SSH without a user name, RDP after a rejected NLA logon), saving them |
 | `credentials.mjs` | saving a typed password to the connection's credential (SSH and RDP), reusing it on the next connection |

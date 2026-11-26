@@ -122,6 +122,18 @@ export interface SecretPrompt {
   saveTo: { credential: string; vault: "unlocked" | "locked" | "missing" } | null;
 }
 
+export interface LoginPrompt {
+  host: string;
+  hop: number;
+  username: string | null;
+  retry: boolean;
+  /** Why the last attempt failed, when known. */
+  error: string | null;
+  /** The credential the login would be saved to; null means a new one. */
+  credential: string | null;
+  vault: "unlocked" | "locked" | "missing";
+}
+
 export interface KbdPrompt {
   host: string;
   name: string;
@@ -143,7 +155,8 @@ export type PromptRequest =
   | { id: string; sessionId: string; kind: "hostKey"; data: HostKeyPrompt }
   | { id: string; sessionId: string; kind: "secret"; data: SecretPrompt }
   | { id: string; sessionId: string; kind: "keyboardInteractive"; data: KbdPrompt }
-  | { id: string; sessionId: string; kind: "rdpCertificate"; data: CertPrompt };
+  | { id: string; sessionId: string; kind: "rdpCertificate"; data: CertPrompt }
+  | { id: string; sessionId: string; kind: "login"; data: LoginPrompt };
 
 export const DEFAULT_PORT: Record<Protocol, number> = { ssh: 22, rdp: 3389 };
 

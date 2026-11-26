@@ -76,21 +76,22 @@ try {
 
   // RDP through an SSH jump host chain (gateway 'via jump', which itself goes through 'local sshd').
   await s.exec(`[...document.querySelectorAll('.tree-row')].find(e=>e.textContent.includes('xrdp via ssh')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
-  await s.waitFor(`return document.querySelector('.modal')?.textContent.includes('Log in to xrdp via ssh')`, "rdp password prompt (gateway)");
-  await s.type(await s.find(".modal input[type=password]"), "testpass123");
-  await clickModal("Continue");
-  // Fresh data folder: the SSH host keys are new, so trust them as they come up.
-  const answer = async (needle, label) => {
-    for (;;) {
-      const t = await s.waitFor(`return document.querySelector('.modal')?.textContent`, label);
-      if (t.includes('Unknown host')) { await clickModal('Trust and connect'); await new Promise(r => setTimeout(r, 300)); continue; }
-      if (t.includes(needle)) return;
-      await new Promise(r => setTimeout(r, 200));
+  // The SSH gateway chain is connected first (jump password, host keys), then
+  // the RDP password is asked; answer whatever comes up, in any order.
+  const answered = new Set();
+  for (let i = 0; i < 200 && answered.size < 2; i++) {
+    const t = await s.exec(`return document.querySelector('.modal')?.textContent ?? ''`);
+    if (t.includes('Unknown host')) await clickModal('Trust and connect');
+    for (const who of ['Log in to local sshd', 'Log in to xrdp via ssh']) {
+      if (t.includes(who) && !answered.has(who)) {
+        await s.type(await s.find(".modal input[type=password]"), "testpass123");
+        await clickModal("Continue");
+        answered.add(who);
+      }
     }
-  };
-  await answer('Log in to local sshd', "jump password prompt");
-  await s.type(await s.find(".modal input[type=password]"), "testpass123");
-  await clickModal("Continue");
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  if (answered.size < 2) throw new Error("expected the jump host and RDP password prompts, got " + [...answered]);
   for (let i = 0; i < 50; i++) {
     const t = await s.exec(`return document.querySelector('.modal')?.textContent ?? ''`);
     if (t.includes('Unknown host') || t.includes('Unverified server certificate')) await clickModal('Trust');

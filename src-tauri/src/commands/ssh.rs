@@ -11,7 +11,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::error::{bail_cmd, CmdResult};
-use crate::hops::{hops_for, save_targets};
+use crate::hops::{hop_infos, hops_for};
 use crate::prompts::SessionUi;
 use crate::state::{AppState, SessionSlot, SshSession, TunnelState};
 
@@ -36,7 +36,7 @@ pub async fn ssh_open(
         let vault = state.vault.lock().unwrap();
         let hops = hops_for(&doc, vault.as_ref(), connection_id)?;
         let conn = doc.connection(connection_id).cloned().ok_or_else(|| anyhow::anyhow!("connection not found"))?;
-        (hops, conn.ssh, save_targets(&doc, connection_id))
+        (hops, conn.ssh, hop_infos(&doc, connection_id))
     };
     let banner_ch = on_event.clone();
     let ui = Arc::new(SessionUi::new(

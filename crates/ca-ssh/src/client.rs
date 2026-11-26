@@ -26,6 +26,29 @@ pub trait Interaction: Send + Sync + 'static {
     /// the server accepted the password, or the key decrypted. `hop` is the
     /// index of the hop in the chain, as in [`SecretPrompt::hop`].
     async fn secret_accepted(&self, _hop: usize, _kind: SecretKind, _secret: &Zeroizing<String>) {}
+    /// Asks for a user name and password (the hop has no user name).
+    /// Returns `None` when cancelled.
+    async fn ask_login(&self, _prompt: LoginPrompt) -> Option<(String, Zeroizing<String>)> {
+        None
+    }
+    /// A login with a user name typed into [`Interaction::ask_login`]
+    /// succeeded; `password` is the typed password that worked, if any.
+    async fn login_accepted(&self, _hop: usize, _username: &str, _password: Option<&Zeroizing<String>>) {}
+}
+
+/// A request for a user name and password.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginPrompt {
+    pub host: String,
+    /// Index of the hop in the connection chain.
+    pub hop: usize,
+    /// User name to suggest.
+    pub username: Option<String>,
+    /// Set when previous credentials were rejected.
+    pub retry: bool,
+    /// What went wrong last time, when known.
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -254,12 +277,43 @@ async fn authenticate(
     index: usize,
     ui: &dyn Interaction,
 ) -> Result<(), SshError> {
-    let user = hop.username.clone();
-    let failed = || SshError::AuthFailed { user: hop.username.clone(), host: hop.label.clone() };
+    // No user name configured: ask for it (with the password) before the
+    // first request, since servers do not allow changing it afterwards.
+    let (user, typed) = if hop.username.trim().is_empty() {
+        if !hop.allow_prompt {
+            return Err(SshError::AuthFailed { user: String::new(), host: hop.label.clone() });
+        }
+        let prompt = LoginPrompt { host: hop.label.clone(), hop: index, username: None, retry: false, error: None };
+        let (user, password) = ui.ask_login(prompt).await.ok_or(SshError::Cancelled)?;
+        (user.trim().to_string(), Some(password))
+    } else {
+        (hop.username.clone(), None)
+    };
+    let asked_for_user = typed.is_some();
+    let worked = authenticate_as(h, hop, index, &user, typed, ui).await?;
+    if asked_for_user {
+        ui.login_accepted(index, &user, worked.as_ref()).await;
+    } else if let Some(pw) = &worked {
+        ui.secret_accepted(index, SecretKind::Password, pw).await;
+    }
+    Ok(())
+}
+
+/// Logs in as `user`. `typed` is a password the user already entered (with
+/// the user name). Returns the typed password that worked, if one did.
+async fn authenticate_as(
+    h: &mut Handle<ClientHandler>,
+    hop: &HopSpec,
+    index: usize,
+    user: &str,
+    typed: Option<Zeroizing<String>>,
+    ui: &dyn Interaction,
+) -> Result<Option<Zeroizing<String>>, SshError> {
+    let failed = || SshError::AuthFailed { user: user.to_string(), host: hop.label.clone() };
 
     // Ask which methods the server accepts (like OpenSSH does).
-    let mut methods: Option<MethodSet> = match h.authenticate_none(&user).await? {
-        russh::client::AuthResult::Success => return Ok(()),
+    let mut methods: Option<MethodSet> = match h.authenticate_none(user).await? {
+        russh::client::AuthResult::Success => return Ok(None),
         russh::client::AuthResult::Failure { remaining_methods, .. } => Some(remaining_methods),
     };
     if methods.as_ref().is_some_and(|m| m.is_empty()) {
@@ -274,14 +328,14 @@ async fn authenticate(
                 if !allows(&methods, MethodKind::Password) {
                     continue;
                 }
-                h.authenticate_password(&user, pw.as_str()).await?
+                h.authenticate_password(user, pw.as_str()).await?
             }
             Auth::PrivateKey { text, passphrase } => {
                 if !allows(&methods, MethodKind::PublicKey) {
                     continue;
                 }
                 let key = decode_key(text, passphrase.as_deref().map(|s| s.as_str()), hop, index, ui).await?;
-                try_key(h, &user, key).await?
+                try_key(h, user, key).await?
             }
             Auth::KeyFile { path, passphrase } => {
                 if !allows(&methods, MethodKind::PublicKey) {
@@ -291,11 +345,11 @@ async fn authenticate(
                     std::fs::read_to_string(path).map_err(|e| SshError::BadKey(format!("{}: {e}", path.display())))?,
                 );
                 let key = decode_key(&text, passphrase.as_deref().map(|s| s.as_str()), hop, index, ui).await?;
-                try_key(h, &user, key).await?
+                try_key(h, user, key).await?
             }
         };
         match result {
-            russh::client::AuthResult::Success => return Ok(()),
+            russh::client::AuthResult::Success => return Ok(None),
             russh::client::AuthResult::Failure { remaining_methods, .. } => {
                 if !remaining_methods.is_empty() {
                     methods = Some(remaining_methods);
@@ -304,12 +358,31 @@ async fn authenticate(
         }
     }
 
-    // Many servers only offer keyboard-interactive for passwords.
+    // The password typed together with the user name.
+    let mut typed_failed = false;
+    if let Some(pw) = &typed {
+        if allows(&methods, MethodKind::Password) {
+            if h.authenticate_password(user, pw.as_str()).await?.success() {
+                return Ok(typed);
+            }
+            typed_failed = true;
+        }
+    }
+
+    // Many servers only offer keyboard-interactive for passwords. Its first
+    // "Password:" question gets the stored (or not yet tried typed) password.
+    let first = match (&stored_password, &typed) {
+        (Some(pw), _) => Some((pw, false)),
+        (None, Some(pw)) if !typed_failed => Some((pw, true)),
+        _ => None,
+    };
     let mut prompted = false;
-    if allows(&methods, MethodKind::KeyboardInteractive) && (stored_password.is_some() || hop.allow_prompt) {
+    if allows(&methods, MethodKind::KeyboardInteractive) && (first.is_some() || hop.allow_prompt) {
         let prompt_ui = hop.allow_prompt.then_some(ui);
-        if keyboard_interactive(h, hop, index, stored_password.as_ref(), prompt_ui, &mut prompted).await? {
-            return Ok(());
+        if let KbdOutcome::Succeeded { with } =
+            keyboard_interactive(h, hop, index, user, first, prompt_ui, &mut prompted).await?
+        {
+            return Ok(with);
         }
     }
 
@@ -318,15 +391,14 @@ async fn authenticate(
         for attempt in 0..MAX_PASSWORD_ATTEMPTS {
             let prompt = SecretPrompt {
                 host: hop.label.clone(),
-                username: user.clone(),
+                username: user.to_string(),
                 kind: SecretKind::Password,
-                retry: attempt > 0 || stored_password.is_some(),
+                retry: attempt > 0 || stored_password.is_some() || typed.is_some(),
                 hop: index,
             };
             let Some(pw) = ui.ask_secret(prompt).await else { return Err(SshError::Cancelled) };
-            if h.authenticate_password(&user, pw.as_str()).await?.success() {
-                ui.secret_accepted(index, SecretKind::Password, &pw).await;
-                return Ok(());
+            if h.authenticate_password(user, pw.as_str()).await?.success() {
+                return Ok(Some(pw));
             }
         }
     }
@@ -382,25 +454,32 @@ fn looks_encrypted(text: &str, err: &keys::Error) -> bool {
         || text.lines().any(|l| l.starts_with("Encryption:") && !l.contains("none"))
 }
 
+enum KbdOutcome {
+    Failed,
+    /// `with`: the typed password that worked (from the login prompt or asked here).
+    Succeeded { with: Option<Zeroizing<String>> },
+}
+
 /// Keyboard-interactive login. A lone hidden "Password:" question is
-/// answered with the stored password, or asked as an ordinary password
-/// prompt (so it can be saved); anything else (one-time codes, several
-/// questions) is shown as is. Sets `prompted` when the user was asked for a
-/// password here.
+/// answered with `first` (a stored password, or one typed with the user name
+/// when the flag is true), or asked as an ordinary password prompt (so it can
+/// be saved); anything else (one-time codes, several questions) is shown as
+/// is. Sets `prompted` when the user was asked for a password here.
 async fn keyboard_interactive(
     h: &mut Handle<ClientHandler>,
     hop: &HopSpec,
     index: usize,
-    password: Option<&Zeroizing<String>>,
+    user: &str,
+    first: Option<(&Zeroizing<String>, bool)>,
     ui: Option<&dyn Interaction>,
     prompted: &mut bool,
-) -> Result<bool, SshError> {
-    let mut stored_tried = false;
+) -> Result<KbdOutcome, SshError> {
+    let mut first_tried = false;
     let mut attempts = 0;
     loop {
         let mut typed: Option<Zeroizing<String>> = None;
-        let mut used_stored = false;
-        let mut resp = h.authenticate_keyboard_interactive_start(&hop.username, None).await?;
+        let mut used_first = false;
+        let mut resp = h.authenticate_keyboard_interactive_start(user, None).await?;
         let accepted = loop {
             match resp {
                 KeyboardInteractiveAuthResponse::Success => break true,
@@ -408,11 +487,11 @@ async fn keyboard_interactive(
                 KeyboardInteractiveAuthResponse::InfoRequest { name, instructions, prompts } => {
                     let password_question =
                         prompts.len() == 1 && !prompts[0].echo && prompts[0].prompt.to_lowercase().contains("password");
-                    let answers = match (password_question, password, ui) {
+                    let answers = match (password_question, first, ui) {
                         _ if prompts.is_empty() => Vec::new(),
-                        (true, Some(pw), _) if !stored_tried => {
-                            stored_tried = true;
-                            used_stored = true;
+                        (true, Some((pw, _)), _) if !first_tried => {
+                            first_tried = true;
+                            used_first = true;
                             vec![pw.to_string()]
                         }
                         (true, _, Some(ui)) if typed.is_none() => {
@@ -420,9 +499,9 @@ async fn keyboard_interactive(
                             *prompted = true;
                             let prompt = SecretPrompt {
                                 host: hop.label.clone(),
-                                username: hop.username.clone(),
+                                username: user.to_string(),
                                 kind: SecretKind::Password,
-                                retry: attempts > 1 || stored_tried,
+                                retry: attempts > 1 || first_tried,
                                 hop: index,
                             };
                             let pw = ui.ask_secret(prompt).await.ok_or(SshError::Cancelled)?;
@@ -431,21 +510,23 @@ async fn keyboard_interactive(
                             answer
                         }
                         (_, _, Some(ui)) => ask_kbd(ui, hop, name, instructions, &prompts).await?,
-                        (_, _, None) => return Ok(false),
+                        (_, _, None) => return Ok(KbdOutcome::Failed),
                     };
                     resp = h.authenticate_keyboard_interactive_respond(answers).await?;
                 }
             }
         };
         if accepted {
-            if let (Some(ui), Some(pw)) = (ui, &typed) {
-                ui.secret_accepted(index, SecretKind::Password, pw).await;
-            }
-            return Ok(true);
+            let with = match (typed, first) {
+                (Some(t), _) => Some(t),
+                (None, Some((pw, true))) if used_first => Some(pw.clone()),
+                _ => None,
+            };
+            return Ok(KbdOutcome::Succeeded { with });
         }
         // A wrong stored or typed password: ask (again), a few times.
-        if !((typed.is_some() || used_stored) && ui.is_some() && attempts < MAX_PASSWORD_ATTEMPTS) {
-            return Ok(false);
+        if !((typed.is_some() || used_first) && ui.is_some() && attempts < MAX_PASSWORD_ATTEMPTS) {
+            return Ok(KbdOutcome::Failed);
         }
     }
 }

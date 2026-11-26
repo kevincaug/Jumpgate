@@ -1,7 +1,9 @@
 //! Live test against a real RDP server (e.g. xrdp). Skipped unless
 //! CA_RDP_TEST_PORT, CA_RDP_TEST_USER and CA_RDP_TEST_PASSWORD are set
 //! (server on 127.0.0.1). CA_RDP_TEST_CLIPBOARD=1 also checks clipboard
-//! sharing; it types `xclip` commands into a focused terminal on the server. CA_RDP_TEST_DUMP=<path> writes the final screen as
+//! sharing; it types `xclip` commands into a focused terminal on the server.
+//! CA_RDP_TEST_NLA_PORT points at a server with NLA (e.g. FreeRDP's shadow
+//! server) to check that rejected logons are reported as such. CA_RDP_TEST_DUMP=<path> writes the final screen as
 //! raw RGBA (convert with: magick -size WxH -depth 8 rgba:<path> out.png).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -214,4 +216,44 @@ fn type_text(tx: &mpsc::UnboundedSender<Input>, text: &str) {
             tx.send(Input::Key { scancode: SHIFT, down: false }).unwrap();
         }
     }
+}
+
+#[tokio::test]
+async fn nla_rejects_wrong_password_as_logon_failure() {
+    let (Ok(port), Ok(user), Ok(password)) = (
+        std::env::var("CA_RDP_TEST_NLA_PORT"),
+        std::env::var("CA_RDP_TEST_USER"),
+        std::env::var("CA_RDP_TEST_PASSWORD"),
+    ) else {
+        return;
+    };
+    let port: u16 = port.parse().unwrap();
+    let dir = std::env::temp_dir().join(format!("ca-rdp-nla-{}", std::process::id()));
+    let certs = CertStore::new(dir.join("certs.json"));
+    let verifier = Accept(AtomicUsize::new(0));
+    let attempt = |password: String| RdpParams {
+        host: "127.0.0.1".into(),
+        port,
+        username: user.clone(),
+        password: Zeroizing::new(password),
+        domain: None,
+        width: 800,
+        height: 600,
+        scale_factor: 100,
+        client_name: "ca-test".into(),
+        clipboard: false,
+    };
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let local = tcp.local_addr().unwrap();
+    let err = connect(tcp, local, &attempt("not-the-password".into()), &certs, &verifier, false).await.err().unwrap();
+    match err.downcast_ref::<ca_rdp::session::RdpError>() {
+        Some(ca_rdp::session::RdpError::LogonFailed(reason)) => assert!(reason.contains("incorrect"), "{reason}"),
+        _ => panic!("expected a logon failure, got {err:#}"),
+    }
+
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let local = tcp.local_addr().unwrap();
+    let ok = connect(tcp, local, &attempt(password), &certs, &verifier, false).await.expect("NLA logon");
+    assert_eq!(ok.desktop_size(), (800, 600));
+    let _ = std::fs::remove_dir_all(dir);
 }

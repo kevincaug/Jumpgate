@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ca_ssh::client::{SecretKind, SecretPrompt, SshError};
+use ca_ssh::client::{LoginPrompt, SecretKind, SecretPrompt, SshError};
 use ca_ssh::known_hosts::KnownHosts;
 use ca_ssh::shell::{open_shell, ShellEvent};
 use ca_ssh::{forward, Auth, HopSpec, HostKeyPrompt, Interaction, KbdPrompt, SshConnection};
@@ -44,6 +44,11 @@ struct TestUi {
     secret_prompts: AtomicUsize,
     /// Secrets reported as accepted: (hop, kind, value).
     accepted: std::sync::Mutex<Vec<(usize, SecretKind, String)>>,
+    /// Answer for login prompts: (user, password).
+    login: Option<(String, String)>,
+    login_prompts: AtomicUsize,
+    /// Logins reported as accepted: (hop, user, password that worked).
+    logins: std::sync::Mutex<Vec<(usize, String, Option<String>)>>,
 }
 
 #[async_trait]
@@ -55,6 +60,14 @@ impl Interaction for TestUi {
     }
     async fn keyboard_interactive(&self, _p: KbdPrompt) -> Option<Vec<String>> {
         None
+    }
+    async fn ask_login(&self, p: LoginPrompt) -> Option<(String, Zeroizing<String>)> {
+        assert!(p.username.is_none() && !p.retry);
+        self.login_prompts.fetch_add(1, Ordering::SeqCst);
+        self.login.clone().map(|(u, pw)| (u, Zeroizing::new(pw)))
+    }
+    async fn login_accepted(&self, hop: usize, username: &str, password: Option<&Zeroizing<String>>) {
+        self.logins.lock().unwrap().push((hop, username.to_string(), password.map(|p| p.to_string())));
     }
     async fn secret_accepted(&self, hop: usize, kind: SecretKind, secret: &Zeroizing<String>) {
         self.accepted.lock().unwrap().push((hop, kind, secret.to_string()));
@@ -140,6 +153,48 @@ async fn prompts_for_password_when_none_stored() {
     assert!(run_echo(&conn).await.contains("marker-42"));
     assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 1);
     assert_eq!(*ui.accepted.lock().unwrap(), [(0, SecretKind::Password, e.password.clone())]);
+}
+
+#[tokio::test]
+async fn asks_for_user_name_and_password_when_none_is_set() {
+    let Some(e) = env() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let no_user = |port: u16, prompt: bool| HopSpec { username: String::new(), port, ..hop(&e, "127.0.0.1", vec![], prompt) };
+
+    // Password server: the typed password is used straight away.
+    let ui = Arc::new(TestUi { login: Some((e.user.clone(), e.password.clone())), ..Default::default() });
+    let conn = SshConnection::connect(vec![no_user(e.port, true)], kh(&dir), ui.clone()).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
+    assert_eq!(ui.login_prompts.load(Ordering::SeqCst), 1);
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 0);
+    assert_eq!(*ui.logins.lock().unwrap(), [(0, e.user.clone(), Some(e.password.clone()))]);
+    assert!(ui.accepted.lock().unwrap().is_empty(), "reported as a login, not as a plain password");
+
+    // Wrong password typed with the user name: asked again for the password only.
+    let ui = Arc::new(TestUi {
+        login: Some((e.user.clone(), "wrong".into())),
+        password: Some(e.password.clone()),
+        ..Default::default()
+    });
+    let conn = SshConnection::connect(vec![no_user(e.port, true)], kh(&dir), ui.clone()).await.unwrap();
+    conn.disconnect().await;
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 1);
+    assert_eq!(*ui.logins.lock().unwrap(), [(0, e.user.clone(), Some(e.password.clone()))]);
+
+    // Keyboard-interactive-only server answers its "Password:" with the typed one.
+    if let Some(kbd) = std::env::var("CA_SSH_TEST_KBD_PORT").ok().and_then(|p| p.parse().ok()) {
+        let ui = Arc::new(TestUi { login: Some((e.user.clone(), e.password.clone())), ..Default::default() });
+        let conn = SshConnection::connect(vec![no_user(kbd, true)], kh(&dir), ui.clone()).await.unwrap();
+        conn.disconnect().await;
+        assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 0);
+        assert_eq!(*ui.logins.lock().unwrap(), [(0, e.user.clone(), Some(e.password.clone()))]);
+    }
+
+    // Without prompting allowed, no user name means failure, not a guess.
+    let ui = Arc::new(TestUi::default());
+    let err = SshConnection::connect(vec![no_user(e.port, false)], kh(&dir), ui.clone()).await.err().unwrap();
+    assert!(matches!(err, SshError::AuthFailed { .. }), "{err:?}");
+    assert_eq!(ui.login_prompts.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

@@ -12,7 +12,11 @@ interface Props {
  * keyboard-interactive (e.g. one-time code) prompts. */
 export function PromptDialog({ prompt, tabTitle, onAnswer }: Props) {
   const [values, setValues] = useState<string[]>(() =>
-    prompt.kind === "keyboardInteractive" ? prompt.data.prompts.map(() => "") : [""],
+    prompt.kind === "keyboardInteractive"
+      ? prompt.data.prompts.map(() => "")
+      : prompt.kind === "login"
+        ? [prompt.data.username ?? "", ""]
+        : [""],
   );
   const [save, setSave] = useState(true);
   const cancel = () => onAnswer(null);
@@ -90,6 +94,70 @@ export function PromptDialog({ prompt, tabTitle, onAnswer }: Props) {
           <label>SHA-256</label>
           <span className="mono selectable">{d.fingerprint}</span>
         </div>
+      </Modal>
+    );
+  }
+
+  if (prompt.kind === "login") {
+    const d = prompt.data;
+    const unlocked = d.vault === "unlocked";
+    const saveLabel = d.credential
+      ? unlocked
+        ? `Save to credential “${d.credential}”`
+        : `Save the user name to credential “${d.credential}”`
+      : unlocked
+        ? "Save as a new credential"
+        : "Remember the user name for this connection";
+    const submit = () => values[0].trim() && onAnswer({ username: values[0].trim(), password: values[1], save });
+    return (
+      <Modal
+        title={<>Log in{context}</>}
+        onClose={cancel}
+        footer={
+          <>
+            <button onClick={cancel}>Cancel</button>
+            <button className="primary" disabled={!values[0].trim()} onClick={submit}>
+              Continue
+            </button>
+          </>
+        }
+      >
+        <form className="form" onSubmit={(e) => (e.preventDefault(), submit())}>
+          {(d.error || d.retry) && <div className="full error-text">{d.error ?? "Login failed, try again."}</div>}
+          <div className="full hint">Enter the user name and password for {d.host}.</div>
+          <label>User name</label>
+          <input
+            type="text"
+            autoFocus={!values[0]}
+            value={values[0]}
+            spellCheck={false}
+            autoCapitalize="off"
+            onChange={(e) => setValues(([, p]) => [e.target.value, p])}
+          />
+          <label>Password</label>
+          <input
+            type="password"
+            autoFocus={!!values[0]}
+            value={values[1]}
+            onChange={(e) => setValues(([u]) => [u, e.target.value])}
+          />
+          <span />
+          <label className="check">
+            <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
+            {saveLabel} once it works
+          </label>
+          {!unlocked && (
+            <>
+              <span />
+              <span className="hint">
+                {d.vault === "locked"
+                  ? "Unlock the vault to save the password too."
+                  : "Create a vault (under Credentials) to save passwords too."}
+              </span>
+            </>
+          )}
+          <button type="submit" hidden />
+        </form>
       </Modal>
     );
   }

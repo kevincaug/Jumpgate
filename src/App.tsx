@@ -87,7 +87,13 @@ export default function App() {
     const unPrompt = listen<PromptRequest>("prompt", (e) => setPrompts((p) => [...p, e.payload]));
     const unCancel = listen<string>("prompt-cancelled", (e) => setPrompts((p) => p.filter((x) => x.id !== e.payload)));
     const unNotify = listen<{ text: string; error?: boolean }>("notify", (e) => notify(e.payload.text, !!e.payload.error));
+    // The backend changed the document (e.g. saved a login): show it.
+    const unDoc = listen<Document>("doc-changed", (e) => {
+      docRef.current = e.payload;
+      setDoc(e.payload);
+    });
     return () => {
+      void unDoc.then((f) => f());
       void unPrompt.then((f) => f());
       void unCancel.then((f) => f());
       void unNotify.then((f) => f());

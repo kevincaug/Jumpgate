@@ -24,4 +24,5 @@ run ssh smoke.mjs
 run rdp rdp.mjs
 E2E_SAMPLE="$ROOT/e2e/fixtures/confCons.xml" run import import.mjs
 run creds credentials.mjs
+run logins logins.mjs
 echo "screenshots in $WORK/shots"

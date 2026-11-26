@@ -21,38 +21,49 @@ pub fn hops_for(doc: &Document, vault: Option<&Vault>, target_id: Uuid) -> Resul
     Ok(chain.into_iter().map(|c| hop_for(doc, vault, c)).collect())
 }
 
-/// Where a password typed for a hop can be saved.
+/// The credential a typed secret can be saved to.
 #[derive(Clone)]
 pub struct SaveTarget {
     pub credential_id: Uuid,
     pub name: String,
 }
 
+/// One server of a connection chain, for prompts and for saving what the
+/// user types there.
+#[derive(Clone)]
+pub struct HopInfo {
+    pub connection_id: Uuid,
+    pub connection_name: String,
+    pub credential: Option<SaveTarget>,
+}
+
 /// For each hop of the chain to `target_id` (gateways first, then the target
-/// itself, also for RDP), the credential a typed password belongs to.
-pub fn save_targets(doc: &Document, target_id: Uuid) -> Vec<Option<SaveTarget>> {
+/// itself, also for RDP), the connection and its credential.
+pub fn hop_infos(doc: &Document, target_id: Uuid) -> Vec<HopInfo> {
     let Some(target) = doc.connection(target_id) else { return Vec::new() };
     let mut chain = doc.gateway_chain(target_id).unwrap_or_default();
     chain.push(target);
     chain
         .into_iter()
-        .map(|c| {
-            c.credential_id
-                .and_then(|id| doc.credential(id))
-                .map(|cr| SaveTarget { credential_id: cr.id, name: if cr.name.is_empty() { cr.username.clone() } else { cr.name.clone() } })
+        .map(|c| HopInfo {
+            connection_id: c.id,
+            connection_name: if c.name.trim().is_empty() { c.host.clone() } else { c.name.clone() },
+            credential: c.credential_id.and_then(|id| doc.credential(id)).map(|cr| SaveTarget {
+                credential_id: cr.id,
+                name: if cr.name.is_empty() { cr.username.clone() } else { cr.name.clone() },
+            }),
         })
         .collect()
 }
 
-pub fn effective_username(doc: &Document, conn: &Connection) -> String {
+/// The user name set on the connection, or else on its credential. `None`
+/// means the user has to be asked.
+pub fn effective_username(doc: &Document, conn: &Connection) -> Option<String> {
     conn.username
         .clone()
         .filter(|u| !u.trim().is_empty())
         .or_else(|| conn.credential_id.and_then(|id| doc.credential(id)).map(|c| c.username.clone()))
         .filter(|u| !u.trim().is_empty())
-        .or_else(|| std::env::var("USER").ok())
-        .or_else(|| std::env::var("USERNAME").ok())
-        .unwrap_or_else(|| "root".into())
 }
 
 fn hop_for(doc: &Document, vault: Option<&Vault>, conn: &Connection) -> HopSpec {
@@ -76,7 +87,8 @@ fn hop_for(doc: &Document, vault: Option<&Vault>, conn: &Connection) -> HopSpec 
         label: if conn.name.trim().is_empty() { conn.host.clone() } else { conn.name.clone() },
         host: conn.host.trim().to_string(),
         port: conn.effective_port(),
-        username: effective_username(doc, conn),
+        // Empty: the SSH layer asks for a user name and password.
+        username: effective_username(doc, conn).unwrap_or_default(),
         auth,
         allow_prompt: true,
         keepalive_secs: conn.ssh.keepalive_secs,

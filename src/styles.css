@@ -37,6 +37,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Keep the `hidden` attribute working on elements styled with display. */
+[hidden] { display: none !important; }
 html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--bg);
@@ -183,6 +185,7 @@ label.check { display: inline-flex; align-items: center; gap: 6px; cursor: point
 
 .form { display: grid; grid-template-columns: 130px 1fr; gap: 10px 12px; align-items: center; }
 .form > label { color: var(--text-dim); text-align: right; }
+.form > label.check { color: var(--text); text-align: left; justify-self: start; }
 .form .full { grid-column: 1 / -1; }
 .form .row { display: flex; gap: 6px; align-items: center; }
 .form .row > input, .form .row > select { flex: 1; }

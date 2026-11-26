@@ -27,12 +27,16 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
 - Credential vault: reusable credentials shared by many connections; secrets
   encrypted with your master password (Argon2id + XChaCha20-Poly1305),
   optionally unlocked automatically through the macOS Keychain / Windows
-  Credential Manager; a password typed at a login prompt can be saved to the
-  connection's credential, once the server has accepted it
+  Credential Manager
+- Login prompts: a connection without a user name asks for the user name and
+  password; what you type can be saved (to the connection's credential, as a
+  new credential, or just the user name), but only once the server accepts it
 - Remote Desktop in tabs: NLA (CredSSP/NTLM) or TLS logon, the remote
   resolution follows the tab size (HiDPI aware) or scales to fit, server
   pointer shapes, keyboard and mouse, Ctrl+Alt+Del, clipboard text sharing in
-  both directions; certificates are confirmed once and remembered
+  both directions; certificates are confirmed once and remembered; a rejected
+  logon asks for the user name and password again (servers with NLA, such as
+  Windows; servers without NLA show their own logon screen instead)
 - RDP through an SSH gateway / jump host chain, without opening local ports
 - Import from Royal TS (`.rtsz`: folders, connections and credentials with
   user names; Royal keeps passwords encrypted), mRemoteNG (`confCons.xml`,

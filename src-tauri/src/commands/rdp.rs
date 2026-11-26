@@ -7,7 +7,7 @@ use ca_core::Protocol;
 use ca_rdp::cert::CertPrompt;
 use ca_rdp::session::{CertVerifier, Stream};
 use ca_rdp::{Input, Output, RdpParams};
-use ca_ssh::client::{SecretKind, SecretPrompt};
+use ca_ssh::client::{LoginPrompt, SecretKind, SecretPrompt};
 use ca_ssh::{Interaction, SshConnection};
 use serde::Deserialize;
 use serde_json::json;
@@ -18,7 +18,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::{bail_cmd, CmdResult};
-use crate::hops::{effective_username, hops_for, save_targets};
+use crate::hops::{effective_username, hop_infos, hops_for};
 use crate::prompts::{PromptBroker, SessionUi};
 use crate::state::{AppState, RdpSession, SessionSlot};
 
@@ -38,9 +38,22 @@ impl CertVerifier for UiCertVerifier {
     }
 }
 
+/// How many times to ask again after the server rejects the user name or password.
+const MAX_LOGON_ATTEMPTS: usize = 3;
+
+enum AttemptError {
+    /// The server rejected the credentials; asking for others may help.
+    Logon(String),
+    Cancelled,
+    Other(String),
+}
+
 /// Opens an embedded RDP session. Screen updates arrive on `on_event` as
 /// binary messages (see `ca_rdp::session::encode_frame`); everything else as
 /// JSON objects with a `type` field.
+///
+/// A missing user name or password is asked for first; if the server
+/// rejects the logon (NLA), the user is asked again, up to three times.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn rdp_open(
@@ -52,7 +65,7 @@ pub async fn rdp_open(
     scale_factor: u32,
     on_event: Channel<InvokeResponseBody>,
 ) -> CmdResult<()> {
-    let (conn, hops, username, password, targets) = {
+    let (conn, hops, mut username, mut password, infos) = {
         let doc = state.doc.lock().unwrap();
         let vault = state.vault.lock().unwrap();
         let conn = doc.connection(connection_id).cloned().ok_or_else(|| anyhow::anyhow!("connection not found"))?;
@@ -67,76 +80,125 @@ pub async fn rdp_open(
             .and_then(|s| s.password.clone())
             .filter(|p| !p.is_empty())
             .map(Zeroizing::new);
-        let targets = save_targets(&doc, connection_id);
-        (conn, hops, username, password, targets)
+        (conn, hops, username, password, hop_infos(&doc, connection_id))
     };
-    let ui = Arc::new(SessionUi::new(state.prompts.clone(), session_id.clone(), Box::new(|_| {}), targets));
+    let ui = Arc::new(SessionUi::new(state.prompts.clone(), session_id.clone(), Box::new(|_| {}), infos));
     // The RDP server itself comes after its SSH gateways in the hop numbering.
     let rdp_hop = hops.len();
-
-    // Without a stored password, ask for one (RDP needs it up front for NLA).
-    let mut typed_password: Option<Zeroizing<String>> = None;
-    let password = match password {
-        Some(p) => p,
-        None => {
-            let prompt = SecretPrompt {
-                host: conn.name.clone(),
-                username: username.clone(),
-                kind: SecretKind::Password,
-                retry: false,
-                hop: rdp_hop,
-            };
-            match ui.ask_secret(prompt).await {
-                Some(p) => {
-                    typed_password = Some(p.clone());
-                    p
-                }
-                None => bail_cmd!("cancelled"),
-            }
-        }
-    };
-
-    // Through an SSH gateway: connect the SSH chain first (on the main runtime).
     let host = conn.host.trim().to_string();
     let port = conn.effective_port();
-    let mut gateway: Option<Arc<SshConnection>> = None;
-    let mut tunnel: Option<tokio::io::DuplexStream> = None;
-    if !hops.is_empty() {
-        let ssh = SshConnection::connect(hops, state.known_hosts.clone(), ui.clone()).await?;
-        let channel = ssh.open_tcp(&host, port).await.map_err(|e| anyhow::anyhow!("the gateway could not reach {host}:{port}: {e}"))?;
-        // Bridge the SSH channel to a plain in-memory pipe the RDP thread can own.
-        let (near, mut far) = tokio::io::duplex(256 * 1024);
-        tokio::spawn(async move {
-            let mut channel = channel;
-            let _ = tokio::io::copy_bidirectional(&mut far, &mut channel).await;
-        });
-        gateway = Some(Arc::new(ssh));
-        tunnel = Some(near);
-    }
+
+    // Through an SSH gateway: connect the SSH chain once (on the main runtime).
+    let gateway: Option<Arc<SshConnection>> = if hops.is_empty() {
+        None
+    } else {
+        Some(Arc::new(SshConnection::connect(hops, state.known_hosts.clone(), ui.clone()).await?))
+    };
 
     let (w, h) = match (conn.rdp.width, conn.rdp.height) {
         (Some(w), Some(h)) if w >= 200 && h >= 200 => (w, h),
         _ => (width.clamp(200, 8192) & !1, height.clamp(200, 8192)),
     };
-    let params = RdpParams {
-        host: host.clone(),
-        port,
-        username,
-        password,
-        domain: conn.rdp.domain.clone(),
-        width: w,
-        height: h,
-        scale_factor: if conn.rdp.width.is_some() { 100 } else { scale_factor.clamp(100, 500) },
-        client_name: hostname(),
-        clipboard: conn.rdp.clipboard,
-    };
 
+    let mut asked_login = false;
+    let mut typed_password: Option<Zeroizing<String>> = None;
+    let mut rejected: Option<String> = None;
+    for attempt in 0..MAX_LOGON_ATTEMPTS {
+        // Ask for what is missing, or for everything after a rejected logon.
+        if rejected.is_some() || username.is_none() {
+            let prompt = LoginPrompt {
+                host: conn.name.clone(),
+                hop: rdp_hop,
+                username: username.clone(),
+                retry: rejected.is_some(),
+                error: rejected.clone(),
+            };
+            let Some((u, p)) = ui.ask_login(prompt).await else { bail_cmd!("cancelled") };
+            username = Some(u);
+            password = Some(p.clone());
+            typed_password = Some(p);
+            asked_login = true;
+        } else if password.is_none() {
+            let prompt = SecretPrompt {
+                host: conn.name.clone(),
+                username: username.clone().unwrap_or_default(),
+                kind: SecretKind::Password,
+                retry: false,
+                hop: rdp_hop,
+            };
+            let Some(p) = ui.ask_secret(prompt).await else { bail_cmd!("cancelled") };
+            password = Some(p.clone());
+            typed_password = Some(p);
+        }
+
+        // A fresh tunnel through the gateway for every attempt.
+        let tunnel = match &gateway {
+            None => None,
+            Some(ssh) => {
+                let channel = ssh
+                    .open_tcp(&host, port)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("the gateway could not reach {host}:{port}: {e}"))?;
+                // Bridge the SSH channel to a plain in-memory pipe the RDP thread can own.
+                let (near, mut far) = tokio::io::duplex(256 * 1024);
+                tokio::spawn(async move {
+                    let mut channel = channel;
+                    let _ = tokio::io::copy_bidirectional(&mut far, &mut channel).await;
+                });
+                Some(near)
+            }
+        };
+        let params = RdpParams {
+            host: host.clone(),
+            port,
+            username: username.clone().unwrap_or_default(),
+            password: password.clone().unwrap_or_default(),
+            domain: conn.rdp.domain.clone(),
+            width: w,
+            height: h,
+            scale_factor: if conn.rdp.width.is_some() { 100 } else { scale_factor.clamp(100, 500) },
+            client_name: hostname(),
+            clipboard: conn.rdp.clipboard,
+        };
+        let outcome =
+            attempt_session(&state, &session_id, params, tunnel, gateway.clone(), conn.rdp.ignore_certificate, &on_event)
+                .await;
+        match outcome {
+            Ok(()) => {
+                // Logged on, so whatever was typed is right: save it if asked to.
+                if asked_login {
+                    ui.login_accepted(rdp_hop, username.as_deref().unwrap_or_default(), typed_password.as_ref()).await;
+                } else if let Some(pw) = &typed_password {
+                    ui.secret_accepted(rdp_hop, SecretKind::Password, pw).await;
+                }
+                send_json(&on_event, json!({ "type": "connected" }));
+                return Ok(());
+            }
+            Err(AttemptError::Logon(reason)) if attempt + 1 < MAX_LOGON_ATTEMPTS => rejected = Some(reason),
+            Err(AttemptError::Logon(reason)) => bail_cmd!("{reason}"),
+            Err(AttemptError::Cancelled) => bail_cmd!("cancelled"),
+            Err(AttemptError::Other(e)) => bail_cmd!("{e}"),
+        }
+    }
+    bail_cmd!("the server did not accept the logon")
+}
+
+/// One connection attempt: starts the session thread, registers the
+/// session, and waits until it is logged on or has failed.
+async fn attempt_session(
+    state: &AppState,
+    session_id: &str,
+    params: RdpParams,
+    tunnel: Option<tokio::io::DuplexStream>,
+    gateway: Option<Arc<SshConnection>>,
+    skip_cert: bool,
+    on_event: &Channel<InvokeResponseBody>,
+) -> Result<(), AttemptError> {
     let (input_tx, input_rx) = mpsc::unbounded_channel::<Input>();
     let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
-    let (ready_tx, ready_rx) = oneshot::channel::<Result<(), String>>();
+    let (ready_tx, ready_rx) = oneshot::channel::<Result<(), AttemptError>>();
     let certs = state.rdp_certs.clone();
-    let verifier = UiCertVerifier { broker: state.prompts.clone(), session_id: session_id.clone() };
-    let skip_cert = conn.rdp.ignore_certificate;
+    let verifier = UiCertVerifier { broker: state.prompts.clone(), session_id: session_id.to_string() };
     let events = on_event.clone();
 
     // IronRDP's session future is not Send, so each session gets a thread
@@ -147,7 +209,7 @@ pub async fn rdp_open(
             let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(rt) => rt,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(e.to_string()));
+                    let _ = ready_tx.send(Err(AttemptError::Other(e.to_string())));
                     return;
                 }
             };
@@ -180,7 +242,11 @@ pub async fn rdp_open(
                         c
                     }
                     Err(e) => {
-                        let _ = ready_tx.send(Err(format!("{e:#}")));
+                        let err = match e.downcast_ref::<ca_rdp::session::RdpError>() {
+                            Some(ca_rdp::session::RdpError::LogonFailed(reason)) => AttemptError::Logon(reason.clone()),
+                            _ => AttemptError::Other(format!("{e:#}")),
+                        };
+                        let _ = ready_tx.send(Err(err));
                         return;
                     }
                 };
@@ -207,42 +273,34 @@ pub async fn rdp_open(
                 send_json(&events, json!({ "type": "closed", "reason": reason }));
             });
         })
-        .map_err(|e| anyhow::anyhow!("could not start the session thread: {e}"))?;
+        .map_err(|e| AttemptError::Other(format!("could not start the session thread: {e}")))?;
 
     // Register the session before waiting, so closing the tab can cancel the attempt:
     // `cancel_tx` lives until connecting finishes, and dropping it aborts the thread.
-    state.sessions.lock().await.insert(session_id.clone(), SessionSlot::Rdp(RdpSession { input: input_tx, gateway }));
+    state.sessions.lock().await.insert(session_id.to_string(), SessionSlot::Rdp(RdpSession { input: input_tx, gateway }));
     let mut ready_rx = ready_rx;
     let ready = loop {
         tokio::select! {
             r = &mut ready_rx => break r,
             _ = tokio::time::sleep(Duration::from_millis(200)) => {
-                if !state.sessions.lock().await.contains_key(&session_id) {
+                if !state.sessions.lock().await.contains_key(session_id) {
                     drop(cancel_tx);
-                    bail_cmd!("cancelled");
+                    return Err(AttemptError::Cancelled);
                 }
             }
         }
     };
     drop(cancel_tx);
     match ready {
-        Ok(Ok(())) => {
-            // Logged on, so a typed password was right: save it if asked to.
-            if let Some(pw) = typed_password {
-                ui.secret_accepted(rdp_hop, SecretKind::Password, &pw).await;
-            }
-            send_json(&on_event, json!({ "type": "connected" }));
-            Ok(())
-        }
+        Ok(Ok(())) => Ok(()),
         Ok(Err(e)) => {
-            if let Some(SessionSlot::Rdp(r)) = state.sessions.lock().await.remove(&session_id) {
-                shutdown(r);
-            }
-            bail_cmd!("{e}")
+            // The thread has ended; forget this attempt's session.
+            state.sessions.lock().await.remove(session_id);
+            Err(e)
         }
         Err(_) => {
-            state.sessions.lock().await.remove(&session_id);
-            bail_cmd!("cancelled")
+            state.sessions.lock().await.remove(session_id);
+            Err(AttemptError::Cancelled)
         }
     }
 }

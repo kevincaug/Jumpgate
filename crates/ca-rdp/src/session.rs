@@ -113,6 +113,10 @@ impl Connected {
 pub enum RdpError {
     #[error("the server certificate was not accepted")]
     CertificateRejected,
+    /// The user name or password was not accepted (or the account may not
+    /// log on remotely). Asking for other credentials may help.
+    #[error("{0}")]
+    LogonFailed(String),
 }
 
 /// Runs the connection sequence over `stream` (already connected to the
@@ -188,7 +192,7 @@ where
         None,
     )
     .await
-    .map_err(|e| anyhow!("{}", friendly_connect_error(&e.report().to_string())))?;
+    .map_err(classify_connect_error)?;
 
     match outcome {
         ConnectionOutcome::Connected(result) => {
@@ -200,16 +204,41 @@ where
     }
 }
 
-fn friendly_connect_error(raw: &str) -> String {
-    let lower = raw.to_lowercase();
-    if lower.contains("logon") && (lower.contains("denied") || lower.contains("failure"))
-        || lower.contains("0xc000006d")
-        || lower.contains("wrong password")
-    {
-        format!("the server rejected the user name or password ({raw})")
-    } else {
-        raw.to_string()
+/// Turns logon rejections into [`RdpError::LogonFailed`] with a readable
+/// reason, so the caller can ask for other credentials. (Servers without NLA
+/// show their own logon screen instead of failing here.)
+fn classify_connect_error(e: ironrdp_connector::ConnectorError) -> anyhow::Error {
+    use ironrdp_connector::ConnectorErrorKind;
+    let report = e.report().to_string();
+    let reason = match e.kind() {
+        ConnectorErrorKind::AccessDenied => Some("This account is not allowed to log on to this server remotely."),
+        ConnectorErrorKind::Credssp(inner) => logon_reason(&report.to_lowercase()).or(
+            (inner.error_type == ironrdp_connector::sspi::ErrorKind::LogonDenied)
+                .then_some("The user name or password is incorrect."),
+        ),
+        _ => None,
+    };
+    match reason {
+        Some(r) => RdpError::LogonFailed(r.to_string()).into(),
+        None => anyhow!("{report}"),
     }
+}
+
+/// Reasons for the NTSTATUS codes a CredSSP server reports for bad logons.
+fn logon_reason(report: &str) -> Option<&'static str> {
+    const CODES: &[(&str, &str)] = &[
+        ("c000006d", "The user name or password is incorrect."),
+        ("c000006a", "The user name or password is incorrect."),
+        ("c0000064", "The user name or password is incorrect."),
+        ("c0000072", "This account is disabled."),
+        ("c0000234", "This account is locked out."),
+        ("c0000193", "This account has expired."),
+        ("c0000071", "The password has expired and must be changed."),
+        ("c0000224", "The password must be changed before logging on."),
+        ("c000006e", "This account is restricted from logging on now or from this computer."),
+        ("c000015b", "This account is not allowed to log on to this server remotely."),
+    ];
+    CODES.iter().find(|(code, _)| report.contains(code)).map(|(_, reason)| *reason)
 }
 
 /// Kerberos KDC requests are not supported yet; NTLM is used instead.

@@ -3,13 +3,15 @@
 #   - user "tester" / password "testpass123"
 #   - OpenSSH on 127.0.0.1:2222 with password + key auth and TCP forwarding
 #   - OpenSSH on 127.0.0.1:2223 allowing keyboard-interactive only
-#   - xrdp on 127.0.0.1:3389 with an xterm session
+#   - xrdp on 127.0.0.1:3389 with an xterm session (TLS logon, no NLA)
+#   - FreeRDP's shadow server on :3390 with NLA (CredSSP/NTLM), showing display :98
 # Keys and config go to $E2E_WORK (default: /tmp/ca-e2e).
 set -euo pipefail
 WORK=${E2E_WORK:-/tmp/ca-e2e}
 mkdir -p "$WORK/sshd"
 export DEBIAN_FRONTEND=noninteractive
-apt-get install -y -qq openssh-server xrdp xorgxrdp xterm xclip x11-xserver-utils xvfb webkit2gtk-driver >/dev/null
+apt-get install -y -qq openssh-server xrdp xorgxrdp xterm xclip x11-xserver-utils xvfb webkit2gtk-driver \
+  freerdp3-shadow-x11 winpr3-utils >/dev/null
 
 id tester >/dev/null 2>&1 || useradd -m -s /bin/bash tester
 echo 'tester:testpass123' | chpasswd
@@ -51,4 +53,13 @@ mkdir -p /run/xrdp && chown xrdp /run/xrdp 2>/dev/null || true
 pkill xrdp || true; pkill xrdp-sesman || true; sleep 0.5
 rm -f /var/run/xrdp/*.pid /run/xrdp/*.pid
 /usr/sbin/xrdp-sesman && /usr/sbin/xrdp
+# NLA server: FreeRDP shadows a virtual display; logons are checked against a SAM file.
+mkdir -p "$WORK/nla"
+echo "tester:::$(winpr-hash3 -u tester -p testpass123):::" > "$WORK/nla/SAM"
+pgrep -f "Xvfb :98" >/dev/null || { Xvfb :98 -screen 0 1024x768x24 >/dev/null 2>&1 & sleep 1; }
+DISPLAY=:98 xsetroot -solid darkgreen
+pgrep -f "xterm.*-display :98" >/dev/null || { xterm -display :98 -geometry 80x24+40+40 >/dev/null 2>&1 & }
+pkill -f freerdp-shadow-cli3 || true
+DISPLAY=:98 nohup freerdp-shadow-cli3 /port:3390 "/sam-file:$WORK/nla/SAM" >"$WORK/nla/shadow.log" 2>&1 &
+sleep 2
 echo "servers ready; keys in $WORK/sshd"
