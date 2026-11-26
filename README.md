@@ -1,1 +1,128 @@
 # ConnectAggregator
+
+A cross-platform (Windows and macOS) connection manager for SSH and Remote
+Desktop, in the spirit of Royal TS: keep all your servers in one searchable
+tree, store credentials once in an encrypted vault, and open sessions in tabs.
+
+Built with [Tauri 2](https://tauri.app) (Rust backend, React + TypeScript UI).
+SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
+[IronRDP](https://github.com/Devolutions/IronRDP), terminals use
+[xterm.js](https://xtermjs.org).
+
+## Features
+
+**Working now**
+
+- Connection tree with folders, search, drag and drop, duplicate
+- SSH terminal tabs (xterm.js): password, private key (OpenSSH, PEM, PuTTY
+  `.ppk`, encrypted keys), keyboard-interactive / one-time codes
+- Host key verification with its own `known_hosts`, also trusting keys already
+  in `~/.ssh/known_hosts`; changed keys get a clear warning
+- Jump hosts / bastions: any connection can go through another SSH connection,
+  chains of any length
+- Tunnels per connection: local (`-L`), remote (`-R`) and SOCKS5 (`-D`),
+  auto-start or toggled from the tab
+- SFTP side panel: browse, upload (also by dropping files from the desktop),
+  download, rename, delete, new folder
+- Credential vault: reusable credentials shared by many connections; secrets
+  encrypted with your master password (Argon2id + XChaCha20-Poly1305),
+  optionally unlocked automatically through the macOS Keychain / Windows
+  Credential Manager
+- Login prompts: a connection without a user name asks for the user name and
+  password; what you type can be saved (to the connection's credential, as a
+  new credential, or just the user name), but only once the server accepts it
+- Remote Desktop in tabs: NLA (CredSSP/NTLM) or TLS logon, the remote
+  resolution follows the tab size (HiDPI aware) or scales to fit, server
+  pointer shapes, keyboard and mouse, Ctrl+Alt+Del, clipboard text sharing in
+  both directions; certificates are confirmed once and remembered; a rejected
+  logon asks for the user name and password again (servers with NLA, such as
+  Windows; servers without NLA show their own logon screen instead)
+- RDP through an SSH gateway / jump host chain, without opening local ports
+- Import from Royal TS (`.rtsz`: folders, connections and credentials with
+  user names; Royal keeps passwords encrypted), mRemoteNG (`confCons.xml`,
+  including saved passwords), `.rdp` files, `~/.ssh/config` (ProxyJump and port forwards
+  included) and CSV spreadsheets
+
+**Not yet**
+
+- RDP: copying files or images through the clipboard, sound, drive/printer
+  redirection, RD Gateway, Kerberos-only servers (NTLM is used)
+- SSH agent / Pageant, folder uploads/downloads in SFTP
+
+## Getting the app
+
+Every push builds installers with GitHub Actions. Open the latest run of the
+**Build** workflow and download the `ConnectAggregator-Windows` or
+`ConnectAggregator-macOS` artifact.
+
+The builds are not code-signed yet:
+
+- **Windows**: SmartScreen may warn. Choose *More info → Run anyway*.
+- **macOS**: the first time, right-click the app and choose *Open*, or run
+  `xattr -cr /Applications/ConnectAggregator.app`.
+
+## Building from source
+
+Prerequisites: [Rust](https://rustup.rs) (stable), Node.js 22+, and the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS
+(Xcode Command Line Tools on macOS; Microsoft C++ Build Tools and WebView2 on
+Windows).
+
+```sh
+npm install
+npm run tauri dev        # run with hot reload
+npm run tauri build      # build an installer for this OS
+```
+
+Tests:
+
+```sh
+npm test                 # UI logic (vitest)
+npm run typecheck
+cargo test --workspace   # Rust unit tests
+```
+
+The SSH and RDP layers also have live tests against real servers
+(`crates/ca-ssh/tests/live.rs` against OpenSSH, `crates/ca-rdp/tests/live.rs`
+against xrdp); they are skipped unless the `CA_SSH_TEST_*` / `CA_RDP_TEST_*`
+variables described at the top of those files are set.
+
+## Where your data lives
+
+| File | Contents |
+| --- | --- |
+| `connections.json` | Folders, connections and credential names/usernames. No secrets, safe to back up or keep in Git. |
+| `vault.json` | Passwords, private keys and passphrases, encrypted with your master password. |
+| `known_hosts` | SSH host keys you have accepted. |
+| `rdp_certificates.json` | Remote Desktop server certificates you have accepted. |
+
+The folder is `%APPDATA%\com.connectaggregator.app` on Windows and
+`~/Library/Application Support/com.connectaggregator.app` on macOS. Set
+`CONNECTAGGREGATOR_DATA_DIR` to use another folder (for example a portable
+install on a USB drive).
+
+## Project layout
+
+```
+crates/ca-core   data model, document store, encrypted vault, importers
+crates/ca-ssh    SSH client: auth, host keys, jump hosts, shells, SFTP, tunnels
+crates/ca-rdp    RDP client engine: connect, certificates, framebuffer, input
+src-tauri        the desktop app: Tauri commands and session management
+src              the UI (React + TypeScript)
+```
+
+## Roadmap
+
+1. ~~Foundation: tree, vault, SSH terminal, host keys, jump hosts~~
+2. ~~SFTP browser and SSH tunnels~~
+3. ~~Embedded RDP tabs (IronRDP), RDP via SSH gateway~~
+4. ~~Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`, CSV~~
+5. Next: SSH agent / Pageant, settings (themes, fonts, Mac Cmd-key
+   mapping), folder transfers in SFTP, session logging
+6. Release: code signing and notarization, auto-update, open-source licence
+
+## License
+
+Not chosen yet (the project is private for now). The main dependencies
+(Tauri, russh, IronRDP, xterm.js, React) are MIT and/or Apache-2.0, so any
+common open-source licence remains possible.

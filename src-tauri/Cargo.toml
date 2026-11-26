@@ -1,0 +1,31 @@
+[package]
+name = "connectaggregator"
+description = "SSH and RDP connection manager"
+version.workspace = true
+edition.workspace = true
+default-run = "connectaggregator"
+
+[lib]
+name = "connectaggregator_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+ca-core = { path = "../crates/ca-core" }
+ca-ssh = { path = "../crates/ca-ssh" }
+ca-rdp = { path = "../crates/ca-rdp" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+async-trait.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tauri-plugin-opener = "2"
+tauri-plugin-clipboard-manager = "2"

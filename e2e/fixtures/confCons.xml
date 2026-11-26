@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Connections Name="Connections" Export="false" EncryptionEngine="AES" BlockCipherMode="GCM" KdfIterations="1000" FullFileEncryption="false" Protected="81wbozAgCzhwcQbCWVeVThlYVqbQnPedyWM0RWAt3VEn8QIbwEXUQEYN44CUDNfXaVH6I8hSy0WARFboRaZn9LjS" ConfVersion="2.6">
+  <Node Name="Lab servers" Type="Container" Expanded="true">
+    <Node Name="lab sshd" Type="Connection" Username="tester" Domain="" Password="" Hostname="127.0.0.1" Protocol="SSH2" Port="2222" />
+    <Node Name="lab xrdp" Type="Connection" Username="tester" Domain="" Password="Yw3Sek2jAYwZ8sgcn4Qeg1QTg0b8FhBBdLtgWCuYm3B9BsnayIjZ7b1yhqyaZXdV6dQisXMM" Hostname="127.0.0.1" Protocol="RDP" Port="3389" />
+  </Node>
+</Connections>

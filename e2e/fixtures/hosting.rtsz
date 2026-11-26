@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RTSZDocument>
+  <RoyalDocument><ID>doc</ID><Name>Hosting</Name><CredentialMode>0</CredentialMode></RoyalDocument>
+  <RoyalTrash><ID>trash</ID><Name>Trashcan</Name><ParentID>doc</ParentID></RoyalTrash>
+  <RoyalFolder><ID>conns</ID><Name>Connections</Name><ParentID>doc</ParentID></RoyalFolder>
+  <RoyalFolder><ID>vps</ID><Name>VPS</Name><ParentID>conns</ParentID></RoyalFolder>
+  <RoyalFolder>
+    <ID>win</ID><Name>Windows</Name><ParentID>conns</ParentID>
+    <CredentialFromParent>False</CredentialFromParent><CredentialMode>3</CredentialMode><CredentialId>cred-admin</CredentialId>
+  </RoyalFolder>
+  <RoyalSSHConnection>
+    <ID>c1</ID><Name>web (prod)</Name><ParentID>vps</ParentID><URI>192.0.2.10</URI><Port>22</Port>
+    <ConnectionType>ssh;SSH Connection</ConnectionType><IsTelnetConnection>False</IsTelnetConnection>
+    <CredentialFromParent>False</CredentialFromParent><CredentialMode>3</CredentialMode><CredentialId>cred-root</CredentialId>
+  </RoyalSSHConnection>
+  <RoyalSSHConnection>
+    <ID>c2</ID><Name>db</Name><ParentID>vps</ParentID><URI>192.0.2.11</URI><Port>2222</Port>
+    <CredentialMode>4</CredentialMode><CredentialName>Deploy</CredentialName>
+    <CredentialId>00000000-0000-0000-0000-000000000000</CredentialId>
+  </RoyalSSHConnection>
+  <RoyalSSHConnection>
+    <ID>c3</ID><Name>no login</Name><ParentID>conns</ParentID><URI>198.51.100.4</URI><Port>22</Port>
+    <CredentialPassword /><Description />
+  </RoyalSSHConnection>
+  <RoyalSSHConnection>
+    <ID>c4</ID><Name>switch</Name><ParentID>conns</ParentID><URI>198.51.100.5</URI><IsTelnetConnection>True</IsTelnetConnection>
+  </RoyalSSHConnection>
+  <RoyalRDSConnection>
+    <ID>c5</ID><Name>dc01</Name><ParentID>win</ParentID><URI>dc01.example.test:3390</URI>
+    <CredentialFromParent>True</CredentialFromParent><Description>domain controller</Description>
+  </RoyalRDSConnection>
+  <RoyalRDSConnection>
+    <ID>c6</ID><Name>typed user</Name><ParentID>win</ParentID><URI>198.51.100.6</URI>
+    <CredentialMode>2</CredentialMode><CredentialUsername>EXAMPLE\alice</CredentialUsername>
+  </RoyalRDSConnection>
+  <RoyalSSHConnection><ID>c7</ID><Name>deleted</Name><ParentID>trash</ParentID><URI>192.0.2.99</URI></RoyalSSHConnection>
+  <RoyalVNCConnection><ID>c8</ID><Name>vnc</Name><ParentID>conns</ParentID><URI>192.0.2.50</URI><Port>5900</Port></RoyalVNCConnection>
+  <RoyalFolder><ID>creds</ID><Name>Credentials</Name><ParentID>doc</ParentID></RoyalFolder>
+  <RoyalCredential><ID>cred-root</ID><Name>Hosting root</Name><ParentID>creds</ParentID><Password>ZW5jcnlwdGVk</Password><UserName>root</UserName></RoyalCredential>
+  <RoyalCredential><ID>cred-deploy</ID><Name>Deploy</Name><ParentID>creds</ParentID><Password>ZW5jcnlwdGVk</Password><UserName>deploy</UserName></RoyalCredential>
+  <RoyalCredential><ID>cred-admin</ID><Name>Domain admin</Name><ParentID>creds</ParentID><Password>ZW5jcnlwdGVk</Password><UserName>EXAMPLE\admin</UserName></RoyalCredential>
+  <RoyalCredential><ID>cred-unused</ID><Name>Unused</Name><ParentID>creds</ParentID><UserName>nobody</UserName></RoyalCredential>
+  <RoyalFolder><ID>tasks</ID><Name>Tasks</Name><ParentID>doc</ParentID></RoyalFolder>
+</RTSZDocument>

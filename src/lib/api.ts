@@ -1,0 +1,90 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type {
+  DirEntry,
+  Document,
+  FieldUpdate,
+  SecretStatus,
+  TunnelStatus,
+  VaultStatus,
+} from "./types";
+
+export interface AppInfo {
+  version: string;
+  dataDir: string;
+  platform: string;
+}
+
+/** A status message from a session; terminal output arrives separately as bytes. */
+export type SessionEvent =
+  | { type: "connected" }
+  | { type: "banner"; text: string }
+  | { type: "closed"; exitCode: number | null };
+
+export interface Progress {
+  done: number;
+  total: number;
+}
+
+export const api = {
+  appInfo: () => invoke<AppInfo>("app_info"),
+  docLoad: () => invoke<Document>("doc_load"),
+  docSave: (doc: Document) => invoke<void>("doc_save", { doc }),
+
+  vaultStatus: () => invoke<VaultStatus>("vault_status"),
+  vaultCreate: (password: string, remember: boolean) => invoke<VaultStatus>("vault_create", { password, remember }),
+  vaultUnlock: (password: string, remember: boolean) => invoke<VaultStatus>("vault_unlock", { password, remember }),
+  vaultLock: (forgetDevice: boolean) => invoke<VaultStatus>("vault_lock", { forgetDevice }),
+  vaultChangePassword: (current: string, newPassword: string) =>
+    invoke<void>("vault_change_password", { current, newPassword }),
+  secretStatus: (credentialId: string) => invoke<SecretStatus>("secret_status", { credentialId }),
+  secretUpdate: (
+    credentialId: string,
+    update: { password: FieldUpdate; privateKey: FieldUpdate; passphrase: FieldUpdate },
+  ) => invoke<void>("secret_update", { credentialId, update }),
+  promptRespond: (id: string, value: unknown) => invoke<void>("prompt_respond", { id, value }),
+
+  sshOpen: (
+    sessionId: string,
+    connectionId: string,
+    cols: number,
+    rows: number,
+    onData: (bytes: Uint8Array) => void,
+    onEvent: (ev: SessionEvent) => void,
+  ) => {
+    const channel = new Channel<ArrayBuffer | SessionEvent>();
+    channel.onmessage = (msg) => {
+      if (msg instanceof ArrayBuffer) onData(new Uint8Array(msg));
+      else onEvent(msg);
+    };
+    return invoke<void>("ssh_open", { sessionId, connectionId, cols, rows, onEvent: channel });
+  },
+  sshInput: (sessionId: string, data: string) => invoke<void>("ssh_input", { sessionId, data }),
+  sshResize: (sessionId: string, cols: number, rows: number) => invoke<void>("ssh_resize", { sessionId, cols, rows }),
+  sessionClose: (sessionId: string) => invoke<void>("session_close", { sessionId }),
+  tunnelList: (sessionId: string) => invoke<TunnelStatus[]>("tunnel_list", { sessionId }),
+  tunnelSet: (sessionId: string, tunnelId: string, active: boolean) =>
+    invoke<void>("tunnel_set", { sessionId, tunnelId, active }),
+
+  sftpHome: (sessionId: string) => invoke<string>("sftp_home", { sessionId }),
+  sftpList: (sessionId: string, path: string) => invoke<DirEntry[]>("sftp_list", { sessionId, path }),
+  sftpMkdir: (sessionId: string, path: string) => invoke<void>("sftp_mkdir", { sessionId, path }),
+  sftpRename: (sessionId: string, from: string, to: string) => invoke<void>("sftp_rename", { sessionId, from, to }),
+  sftpRemove: (sessionId: string, path: string) => invoke<void>("sftp_remove", { sessionId, path }),
+  sftpDownload: (sessionId: string, remote: string, local: string, onProgress: (p: Progress) => void) => {
+    const ch = new Channel<Progress>();
+    ch.onmessage = onProgress;
+    return invoke<void>("sftp_download", { sessionId, remote, local, onProgress: ch });
+  },
+  sftpUpload: (sessionId: string, local: string, remote: string, onProgress: (p: Progress) => void) => {
+    const ch = new Channel<Progress>();
+    ch.onmessage = onProgress;
+    return invoke<void>("sftp_upload", { sessionId, local, remote, onProgress: ch });
+  },
+};
+
+/** Tauri rejects with the error string from the backend. */
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
