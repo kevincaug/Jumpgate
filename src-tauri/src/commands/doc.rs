@@ -5,6 +5,7 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::error::CmdResult;
+use crate::settings::Settings;
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -22,6 +23,18 @@ pub fn app_info(state: State<'_, AppState>) -> AppInfo {
         data_dir: state.data_dir.display().to_string(),
         platform: std::env::consts::OS,
     }
+}
+
+#[tauri::command]
+pub fn settings_get(state: State<'_, AppState>) -> Settings {
+    state.settings.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn settings_set(state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
+    state.settings_store.save(&settings)?;
+    *state.settings.lock().unwrap() = settings;
+    Ok(())
 }
 
 #[tauri::command]

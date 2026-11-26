@@ -2,6 +2,7 @@ mod commands;
 mod error;
 mod hops;
 mod prompts;
+mod settings;
 mod state;
 
 use tauri::Manager;
@@ -33,6 +34,8 @@ pub fn run() {
             doc::app_info,
             doc::doc_load,
             doc::doc_save,
+            doc::settings_get,
+            doc::settings_set,
             vault::vault_status,
             vault::vault_create,
             vault::vault_unlock,

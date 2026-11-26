@@ -27,6 +27,8 @@ pub struct AppState {
     pub rdp_certs: Arc<ca_rdp::cert::CertStore>,
     pub prompts: Arc<PromptBroker>,
     pub sessions: tokio::sync::Mutex<HashMap<String, SessionSlot>>,
+    pub settings_store: crate::settings::SettingsStore,
+    pub settings: Mutex<crate::settings::Settings>,
 }
 
 impl AppState {
@@ -42,7 +44,11 @@ impl AppState {
         } else {
             None
         };
+        let settings_store = crate::settings::SettingsStore::new(data_dir.join("settings.json"));
+        let settings = Mutex::new(settings_store.load());
         Ok(Self {
+            settings_store,
+            settings,
             known_hosts: Arc::new(KnownHosts::new(data_dir.join("known_hosts"))),
             rdp_certs: Arc::new(ca_rdp::cert::CertStore::new(data_dir.join("rdp_certificates.json"))),
             prompts: Arc::new(PromptBroker::new(app)),

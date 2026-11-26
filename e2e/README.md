@@ -18,4 +18,5 @@ E2E_WORK=/tmp/ca-e2e ./e2e/run.sh                   # screenshots land in $E2E_W
 | `rdp.mjs` | RDP certificate prompt, desktop rendering, keyboard input, clipboard both ways, RDP through a two-hop SSH gateway |
 | `import.mjs` | import dialog, mRemoteNG import with an encrypted password, Royal TS import with linked credentials |
 | `logins.mjs` | asking for a user name and password (SSH without a user name, RDP after a rejected NLA logon), saving them |
+| `settings.mjs` | theme switch (System / Light / Dark), applied live to the app and terminals, remembered |
 | `credentials.mjs` | saving a typed password to the connection's credential (SSH and RDP), reusing it on the next connection |

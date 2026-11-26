@@ -17,11 +17,28 @@
   --radius: 6px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --term-bg: #0b0e12;
   color-scheme: dark;
 }
 
+/* Light colours: chosen explicitly (data-theme="light"), or by the system
+   when no explicit theme is set. Dark is the default above. */
+:root[data-theme="light"] {
+  --bg: #f6f7f9;
+  --bg-elev: #ffffff;
+  --bg-elev2: #eef1f5;
+  --bg-hover: #e4e9f0;
+  --bg-active: #dbe7fb;
+  --border: #d5dbe3;
+  --text: #1f2933;
+  --text-dim: #5f6b7a;
+  --ssh: #0284c7;
+  --rdp: #7c3aed;
+  --term-bg: #fafafa;
+  color-scheme: light;
+}
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme="dark"]) {
     --bg: #f6f7f9;
     --bg-elev: #ffffff;
     --bg-elev2: #eef1f5;
@@ -32,6 +49,7 @@
     --text-dim: #5f6b7a;
     --ssh: #0284c7;
     --rdp: #7c3aed;
+    --term-bg: #fafafa;
     color-scheme: light;
   }
 }
@@ -124,7 +142,9 @@ input, textarea, .selectable { user-select: text; -webkit-user-select: text; }
 .session-toolbar .info { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-toolbar .spacer { flex: 1; }
 .session-body { flex: 1; display: flex; min-height: 0; }
-.terminal-host { flex: 1; min-width: 0; padding: 6px 0 0 8px; background: #0b0e12; }
+.terminal-host { flex: 1; min-width: 0; padding: 6px 0 0 8px; background: var(--term-bg); }
+/* xterm's own default viewport colour is black; let the themed surface show. */
+.terminal-host .xterm .xterm-viewport { background-color: transparent; }
 .terminal-host .xterm { height: 100%; }
 .session-overlay {
   position: absolute; inset: 34px 0 0 0; display: flex; align-items: center; justify-content: center;
@@ -254,3 +274,10 @@ table.grid input, table.grid select { width: 100%; }
 .rdp-canvas { display: block; outline: none; image-rendering: auto; }
 .rdp-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
 .rdp-overlay .card { max-width: 480px; text-align: center; }
+
+/* ---------------------------------------------------------------- settings */
+.segmented { display: inline-flex; justify-self: start; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.segmented button { border: 0; border-radius: 0; background: var(--bg); padding: 6px 14px; gap: 6px; }
+.segmented button + button { border-left: 1px solid var(--border); }
+.segmented button.active { background: var(--accent); color: var(--accent-text); }
+.segmented svg { width: 15px; height: 15px; }

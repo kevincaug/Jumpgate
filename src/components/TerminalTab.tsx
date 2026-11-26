@@ -5,8 +5,9 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/api";
+import { ThemeContext, type Theme } from "../lib/theme";
 import type { Connection, TunnelStatus } from "../lib/types";
 import { SftpPanel } from "./SftpPanel";
 
@@ -21,7 +22,7 @@ interface Props {
   notify: (msg: string, error?: boolean) => void;
 }
 
-const THEME = {
+const DARK = {
   background: "#0b0e12",
   foreground: "#d8dee9",
   cursor: "#d8dee9",
@@ -44,6 +45,33 @@ const THEME = {
   brightWhite: "#ffffff",
 };
 
+/** One Light-style palette, readable on a light background. */
+const LIGHT = {
+  background: "#fafafa",
+  foreground: "#383a42",
+  cursor: "#526fff",
+  cursorAccent: "#fafafa",
+  selectionBackground: "#bfceff",
+  black: "#383a42",
+  red: "#e45649",
+  green: "#50a14f",
+  yellow: "#c18401",
+  blue: "#4078f2",
+  magenta: "#a626a4",
+  cyan: "#0184bc",
+  white: "#a0a1a7",
+  brightBlack: "#4f525e",
+  brightRed: "#e06c75",
+  brightGreen: "#3e953a",
+  brightYellow: "#d08a00",
+  brightBlue: "#61afef",
+  brightMagenta: "#c678dd",
+  brightCyan: "#2a9fb5",
+  brightWhite: "#ffffff",
+};
+
+const palette = (t: Theme) => (t === "light" ? LIGHT : DARK);
+
 const isMac = navigator.platform.toUpperCase().includes("MAC");
 
 export function TerminalTab({ sessionId, connection, active, onStatus, onReconnect, notify }: Props) {
@@ -56,6 +84,7 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
   const [tunnelsOpen, setTunnelsOpen] = useState(false);
   const [tunnels, setTunnels] = useState<TunnelStatus[]>([]);
   const statusRef = useRef(status);
+  const theme = useContext(ThemeContext);
 
   const updateStatus = useCallback(
     (s: SessionStatus) => {
@@ -83,7 +112,7 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
       scrollback: 10000,
       allowProposedApi: true,
       macOptionIsMeta: true,
-      theme: THEME,
+      theme: palette(theme),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -167,6 +196,11 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
+
+  // Follow the app theme.
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = palette(theme);
+  }, [theme]);
 
   // Keep the terminal sized to its container.
   useEffect(() => {

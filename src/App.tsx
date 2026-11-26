@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -7,11 +8,13 @@ import { CredentialsDialog } from "./components/CredentialsDialog";
 import { ImportDialog } from "./components/ImportDialog";
 import { PromptDialog } from "./components/PromptDialog";
 import { RdpTab } from "./components/RdpTab";
+import { SettingsDialog, type Settings } from "./components/SettingsDialog";
 import { Sidebar, type TreeActions } from "./components/Sidebar";
 import { TerminalTab, type SessionStatus } from "./components/TerminalTab";
 import { TextPrompt } from "./components/TextPrompt";
 import { VaultDialog } from "./components/VaultDialog";
 import { api, errorText, type AppInfo } from "./lib/api";
+import { applyThemeMode, cachedThemeMode, isThemeMode, ThemeContext, useEffectiveTheme } from "./lib/theme";
 import { credentialsUsedBy, deleteConnection, deleteFolder, moveItem, upsert } from "./lib/tree";
 import {
   newConnection,
@@ -41,6 +44,7 @@ type Dialog =
   | { kind: "connection"; connection: Connection; isNew: boolean }
   | { kind: "credentials" }
   | { kind: "import" }
+  | { kind: "settings" }
   | { kind: "vault"; reason?: string; then?: () => void }
   | { kind: "folder"; folder: Folder; isNew: boolean };
 
@@ -60,6 +64,8 @@ export default function App() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem("ca.sidebarWidth")) || 280);
+  const [settings, setSettings] = useState<Settings>(() => ({ theme: cachedThemeMode() }));
+  const theme = useEffectiveTheme(settings.theme);
 
   const notify = useCallback((text: string, error = false) => {
     const id = ++toastSeq;
@@ -74,7 +80,16 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        const [d, v, i] = await Promise.all([api.docLoad(), api.vaultStatus(), api.appInfo()]);
+        const [d, v, i, st] = await Promise.all([
+          api.docLoad(),
+          api.vaultStatus(),
+          api.appInfo(),
+          invoke<Settings>("settings_get"),
+        ]);
+        if (isThemeMode(st.theme)) {
+          setSettings(st);
+          applyThemeMode(st.theme);
+        }
         docRef.current = d;
         setDoc(d);
         setVault(v);
@@ -208,6 +223,12 @@ export default function App() {
       connections: d.connections.map((x) => (x.credentialId === c.id ? { ...x, credentialId: null } : x)),
     }));
 
+  const changeSettings = (next: Settings) => {
+    setSettings(next);
+    applyThemeMode(next.theme);
+    invoke("settings_set", { settings: next }).catch((e) => notify(`Could not save settings: ${errorText(e)}`, true));
+  };
+
   const vaultMenu = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setMenu({
@@ -231,212 +252,229 @@ export default function App() {
   const connectionFor = (id: string) => doc.connections.find((c) => c.id === id);
 
   return (
-    <div className="app">
-      <Sidebar
-        doc={doc}
-        actions={actions}
-        openMenu={setMenu}
-        width={sidebarWidth}
-        footer={
-          <>
-            <button className="small ghost" onClick={vaultMenu} title="Credential vault">
-              {vault.unlocked ? "🔓 Vault" : vault.exists ? "🔒 Locked" : "🔒 No vault"}
-            </button>
-            <button className="small ghost" onClick={() => pushDialog({ kind: "credentials" })}>
-              Credentials
-            </button>
-            <button className="small ghost" onClick={() => pushDialog({ kind: "import" })}>
-              Import
-            </button>
-          </>
-        }
-      />
-      <div
-        className="resizer"
-        onMouseDown={(e) => {
-          const startX = e.clientX;
-          const startW = sidebarWidth;
-          const move = (ev: MouseEvent) => setSidebarWidth(Math.max(200, Math.min(520, startW + ev.clientX - startX)));
-          const up = () => {
-            window.removeEventListener("mousemove", move);
-            window.removeEventListener("mouseup", up);
-            setSidebarWidth((w) => (localStorage.setItem("ca.sidebarWidth", String(w)), w));
-          };
-          window.addEventListener("mousemove", move);
-          window.addEventListener("mouseup", up);
-        }}
-      />
-      <main className="main">
-        {tabs.length > 0 && (
-          <div className="tabbar">
+    <ThemeContext.Provider value={theme}>
+      <div className="app">
+        <Sidebar
+          doc={doc}
+          actions={actions}
+          openMenu={setMenu}
+          width={sidebarWidth}
+          footer={
+            <>
+              <button className="small ghost" onClick={vaultMenu} title="Credential vault">
+                {vault.unlocked ? "🔓 Vault" : vault.exists ? "🔒 Locked" : "🔒 No vault"}
+              </button>
+              <button className="small ghost" onClick={() => pushDialog({ kind: "credentials" })}>
+                Credentials
+              </button>
+              <button className="small ghost" onClick={() => pushDialog({ kind: "import" })}>
+                Import
+              </button>
+              <span className="spacer" />
+              <button
+                className="small ghost icon"
+                title="Settings"
+                aria-label="Settings"
+                onClick={() => pushDialog({ kind: "settings" })}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+                </svg>
+              </button>
+            </>
+          }
+        />
+        <div
+          className="resizer"
+          onMouseDown={(e) => {
+            const startX = e.clientX;
+            const startW = sidebarWidth;
+            const move = (ev: MouseEvent) => setSidebarWidth(Math.max(200, Math.min(520, startW + ev.clientX - startX)));
+            const up = () => {
+              window.removeEventListener("mousemove", move);
+              window.removeEventListener("mouseup", up);
+              setSidebarWidth((w) => (localStorage.setItem("ca.sidebarWidth", String(w)), w));
+            };
+            window.addEventListener("mousemove", move);
+            window.addEventListener("mouseup", up);
+          }}
+        />
+        <main className="main">
+          {tabs.length > 0 && (
+            <div className="tabbar">
+              {tabs.map((t) => {
+                const c = connectionFor(t.connectionId);
+                return (
+                  <div
+                    key={t.sessionId}
+                    className={"tab" + (t.sessionId === activeTab ? " active" : "")}
+                    onMouseDown={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        closeTab(t.sessionId);
+                      } else if (e.button === 0) setActiveTab(t.sessionId);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        items: [
+                          { label: "Reconnect", onClick: () => reconnectTab(t.sessionId) },
+                          { label: "Duplicate", onClick: () => c && openTab(c), disabled: !c },
+                          { label: "Edit connection…", onClick: () => c && actions.edit(c), disabled: !c },
+                          "separator",
+                          { label: "Close", onClick: () => closeTab(t.sessionId) },
+                          {
+                            label: "Close others",
+                            onClick: () => tabs.filter((x) => x.sessionId !== t.sessionId).forEach((x) => closeTab(x.sessionId)),
+                          },
+                        ],
+                      });
+                    }}
+                    title={c ? `${c.protocol.toUpperCase()} ${c.host}` : t.title}
+                  >
+                    <span className={"status-dot " + t.status} />
+                    {c && <span className={"badge " + c.protocol}>{c.protocol.toUpperCase()}</span>}
+                    <span className="title">{c?.name || t.title}</span>
+                    <button className="close" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t.sessionId)}>
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="tab-content">
+            {tabs.length === 0 && (
+              <div className="welcome">
+                <div className="card">
+                  <h1>ConnectAggregator</h1>
+                  <div className="hint" title={info?.dataDir}>
+                    Version {info?.version}
+                  </div>
+                  <p>Double-click a connection in the sidebar to open it in a tab.</p>
+                  <div className="actions">
+                    <button className="primary" onClick={() => actions.newConnection("ssh", null)}>
+                      New SSH connection
+                    </button>
+                    <button onClick={() => actions.newConnection("rdp", null)}>New RDP connection</button>
+                    <button onClick={() => actions.newFolder(null)}>New folder</button>
+                    <button onClick={() => pushDialog({ kind: "import" })}>Import…</button>
+                  </div>
+                </div>
+              </div>
+            )}
             {tabs.map((t) => {
               const c = connectionFor(t.connectionId);
+              if (!c) return null;
+              const props = {
+                sessionId: t.sessionId,
+                connection: c,
+                active: t.sessionId === activeTab,
+                onStatus: (s: SessionStatus) => setTabStatus(t.sessionId, s),
+                onReconnect: () => reconnectTab(t.sessionId),
+                notify,
+              };
               return (
-                <div
-                  key={t.sessionId}
-                  className={"tab" + (t.sessionId === activeTab ? " active" : "")}
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      closeTab(t.sessionId);
-                    } else if (e.button === 0) setActiveTab(t.sessionId);
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      items: [
-                        { label: "Reconnect", onClick: () => reconnectTab(t.sessionId) },
-                        { label: "Duplicate", onClick: () => c && openTab(c), disabled: !c },
-                        { label: "Edit connection…", onClick: () => c && actions.edit(c), disabled: !c },
-                        "separator",
-                        { label: "Close", onClick: () => closeTab(t.sessionId) },
-                        {
-                          label: "Close others",
-                          onClick: () => tabs.filter((x) => x.sessionId !== t.sessionId).forEach((x) => closeTab(x.sessionId)),
-                        },
-                      ],
-                    });
-                  }}
-                  title={c ? `${c.protocol.toUpperCase()} ${c.host}` : t.title}
-                >
-                  <span className={"status-dot " + t.status} />
-                  {c && <span className={"badge " + c.protocol}>{c.protocol.toUpperCase()}</span>}
-                  <span className="title">{c?.name || t.title}</span>
-                  <button className="close" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t.sessionId)}>
-                    ×
-                  </button>
+                <div key={t.sessionId} className={"tab-pane" + (t.sessionId === activeTab ? "" : " hidden")}>
+                  {c.protocol === "ssh" ? <TerminalTab {...props} /> : <RdpTab {...props} />}
                 </div>
               );
             })}
           </div>
-        )}
-        <div className="tab-content">
-          {tabs.length === 0 && (
-            <div className="welcome">
-              <div className="card">
-                <h1>ConnectAggregator</h1>
-                <div className="hint" title={info?.dataDir}>
-                  Version {info?.version}
-                </div>
-                <p>Double-click a connection in the sidebar to open it in a tab.</p>
-                <div className="actions">
-                  <button className="primary" onClick={() => actions.newConnection("ssh", null)}>
-                    New SSH connection
-                  </button>
-                  <button onClick={() => actions.newConnection("rdp", null)}>New RDP connection</button>
-                  <button onClick={() => actions.newFolder(null)}>New folder</button>
-                  <button onClick={() => pushDialog({ kind: "import" })}>Import…</button>
-                </div>
-              </div>
-            </div>
-          )}
-          {tabs.map((t) => {
-            const c = connectionFor(t.connectionId);
-            if (!c) return null;
-            const props = {
-              sessionId: t.sessionId,
-              connection: c,
-              active: t.sessionId === activeTab,
-              onStatus: (s: SessionStatus) => setTabStatus(t.sessionId, s),
-              onReconnect: () => reconnectTab(t.sessionId),
-              notify,
-            };
-            return (
-              <div key={t.sessionId} className={"tab-pane" + (t.sessionId === activeTab ? "" : " hidden")}>
-                {c.protocol === "ssh" ? <TerminalTab {...props} /> : <RdpTab {...props} />}
-              </div>
-            );
-          })}
-        </div>
-      </main>
+        </main>
 
-      {dialog?.kind === "connection" && (
-        <ConnectionEditor
-          doc={doc}
-          initial={dialog.connection}
-          isNew={dialog.isNew}
-          onCancel={popDialog}
-          onManageCredentials={() => pushDialog({ kind: "credentials" })}
-          onSave={(c) => {
-            popDialog();
-            void updateDoc((d) => ({ ...d, connections: upsert(d.connections, c) }));
-          }}
-        />
-      )}
-      {dialog?.kind === "folder" && (
-        <TextPrompt
-          title={dialog.isNew ? "New folder" : "Rename folder"}
-          label="Name"
-          initial={dialog.folder.name}
-          confirmLabel={dialog.isNew ? "Create" : "Rename"}
-          onCancel={popDialog}
-          onSubmit={(name) => {
-            const f = { ...dialog.folder, name };
-            popDialog();
-            void updateDoc((d) => ({ ...d, folders: upsert(d.folders, f) }));
-          }}
-        />
-      )}
-      {dialog?.kind === "credentials" && (
-        <CredentialsDialog
-          doc={doc}
-          vault={vault}
-          onSaveCredential={saveCredential}
-          onDeleteCredential={deleteCredential}
-          onOpenVault={() => pushDialog({ kind: "vault" })}
-          onClose={popDialog}
-        />
-      )}
-      {dialog?.kind === "import" && (
-        <ImportDialog
-          vault={vault}
-          onOpenVault={() => pushDialog({ kind: "vault" })}
-          onClose={popDialog}
-          onImported={(d, count) => {
-            docRef.current = d;
-            setDoc(d);
-            popDialog();
-            notify(`Imported ${count} connections.`);
-          }}
-        />
-      )}
-      {dialog?.kind === "vault" && (
-        <VaultDialog
-          status={vault}
-          reason={dialog.reason}
-          onCancel={() => {
-            popDialog();
-            dialog.then?.();
-          }}
-          onDone={(s) => {
-            setVault(s);
-            if (s.warning) notify(`Vault opened, but it could not be saved to the system keychain: ${s.warning}`, true);
-            popDialog();
-            dialog.then?.();
-          }}
-        />
-      )}
-      {prompt && (
-        <PromptDialog
-          key={prompt.id}
-          prompt={prompt}
-          tabTitle={tabs.find((t) => t.sessionId === prompt.sessionId)?.title}
-          onAnswer={(value) => {
-            setPrompts((p) => p.filter((x) => x.id !== prompt.id));
-            void api.promptRespond(prompt.id, value);
-          }}
-        />
-      )}
-      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
-      <div className="toast-stack">
-        {toasts.map((t) => (
-          <div key={t.id} className={"toast" + (t.error ? " error" : "")}>
-            {t.text}
-          </div>
-        ))}
+        {dialog?.kind === "connection" && (
+          <ConnectionEditor
+            doc={doc}
+            initial={dialog.connection}
+            isNew={dialog.isNew}
+            onCancel={popDialog}
+            onManageCredentials={() => pushDialog({ kind: "credentials" })}
+            onSave={(c) => {
+              popDialog();
+              void updateDoc((d) => ({ ...d, connections: upsert(d.connections, c) }));
+            }}
+          />
+        )}
+        {dialog?.kind === "folder" && (
+          <TextPrompt
+            title={dialog.isNew ? "New folder" : "Rename folder"}
+            label="Name"
+            initial={dialog.folder.name}
+            confirmLabel={dialog.isNew ? "Create" : "Rename"}
+            onCancel={popDialog}
+            onSubmit={(name) => {
+              const f = { ...dialog.folder, name };
+              popDialog();
+              void updateDoc((d) => ({ ...d, folders: upsert(d.folders, f) }));
+            }}
+          />
+        )}
+        {dialog?.kind === "credentials" && (
+          <CredentialsDialog
+            doc={doc}
+            vault={vault}
+            onSaveCredential={saveCredential}
+            onDeleteCredential={deleteCredential}
+            onOpenVault={() => pushDialog({ kind: "vault" })}
+            onClose={popDialog}
+          />
+        )}
+        {dialog?.kind === "settings" && (
+          <SettingsDialog settings={settings} onChange={changeSettings} onClose={popDialog} />
+        )}
+        {dialog?.kind === "import" && (
+          <ImportDialog
+            vault={vault}
+            onOpenVault={() => pushDialog({ kind: "vault" })}
+            onClose={popDialog}
+            onImported={(d, count) => {
+              docRef.current = d;
+              setDoc(d);
+              popDialog();
+              notify(`Imported ${count} connections.`);
+            }}
+          />
+        )}
+        {dialog?.kind === "vault" && (
+          <VaultDialog
+            status={vault}
+            reason={dialog.reason}
+            onCancel={() => {
+              popDialog();
+              dialog.then?.();
+            }}
+            onDone={(s) => {
+              setVault(s);
+              if (s.warning) notify(`Vault opened, but it could not be saved to the system keychain: ${s.warning}`, true);
+              popDialog();
+              dialog.then?.();
+            }}
+          />
+        )}
+        {prompt && (
+          <PromptDialog
+            key={prompt.id}
+            prompt={prompt}
+            tabTitle={tabs.find((t) => t.sessionId === prompt.sessionId)?.title}
+            onAnswer={(value) => {
+              setPrompts((p) => p.filter((x) => x.id !== prompt.id));
+              void api.promptRespond(prompt.id, value);
+            }}
+          />
+        )}
+        {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+        <div className="toast-stack">
+          {toasts.map((t) => (
+            <div key={t.id} className={"toast" + (t.error ? " error" : "")}>
+              {t.text}
+            </div>
+          ))}
+        </div>
       </div>
-    </div>
+    </ThemeContext.Provider>
   );
 }

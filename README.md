@@ -14,6 +14,8 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
 **Working now**
 
 - Connection tree with folders, search, drag and drop, duplicate
+- Light and dark themes, or follow the system setting (Settings, gear icon at
+  the bottom of the sidebar); terminals switch palette too
 - SSH terminal tabs (xterm.js): password, private key (OpenSSH, PEM, PuTTY
   `.ppk`, encrypted keys), keyboard-interactive / one-time codes
 - Host key verification with its own `known_hosts`, also trusting keys already
