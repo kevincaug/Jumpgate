@@ -117,6 +117,9 @@ export interface SecretPrompt {
   username: string;
   kind: "password" | "keyPassphrase";
   retry: boolean;
+  hop: number;
+  /** Offered when the connection uses a saved credential. */
+  saveTo: { credential: string; vault: "unlocked" | "locked" | "missing" } | null;
 }
 
 export interface KbdPrompt {

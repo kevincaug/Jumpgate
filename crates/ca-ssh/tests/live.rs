@@ -4,6 +4,7 @@
 //! CA_SSH_TEST_USER / CA_SSH_TEST_PASSWORD
 //! CA_SSH_TEST_KEY    path to an unencrypted private key authorized for the user
 //! CA_SSH_TEST_ENC_KEY path to a key encrypted with the passphrase "keypass"
+//! CA_SSH_TEST_KBD_PORT (optional) sshd allowing keyboard-interactive only
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -41,6 +42,8 @@ struct TestUi {
     passphrase: Option<String>,
     host_prompts: AtomicUsize,
     secret_prompts: AtomicUsize,
+    /// Secrets reported as accepted: (hop, kind, value).
+    accepted: std::sync::Mutex<Vec<(usize, SecretKind, String)>>,
 }
 
 #[async_trait]
@@ -52,6 +55,9 @@ impl Interaction for TestUi {
     }
     async fn keyboard_interactive(&self, _p: KbdPrompt) -> Option<Vec<String>> {
         None
+    }
+    async fn secret_accepted(&self, hop: usize, kind: SecretKind, secret: &Zeroizing<String>) {
+        self.accepted.lock().unwrap().push((hop, kind, secret.to_string()));
     }
     async fn ask_secret(&self, p: SecretPrompt) -> Option<Zeroizing<String>> {
         self.secret_prompts.fetch_add(1, Ordering::SeqCst);
@@ -133,6 +139,49 @@ async fn prompts_for_password_when_none_stored() {
     let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", vec![], true)], kh(&dir), ui.clone()).await.unwrap();
     assert!(run_echo(&conn).await.contains("marker-42"));
     assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 1);
+    assert_eq!(*ui.accepted.lock().unwrap(), [(0, SecretKind::Password, e.password.clone())]);
+}
+
+#[tokio::test]
+async fn wrong_typed_password_is_not_reported() {
+    let Some(e) = env() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // The prompt always answers "wrong": three tries, then failure, nothing accepted.
+    let ui = Arc::new(TestUi { password: Some("wrong".into()), ..Default::default() });
+    let err = SshConnection::connect(vec![hop(&e, "127.0.0.1", vec![], true)], kh(&dir), ui.clone()).await.err().unwrap();
+    assert!(matches!(err, SshError::AuthFailed { .. }), "{err:?}");
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 3);
+    assert!(ui.accepted.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn keyboard_interactive_only_server() {
+    let Some(e) = env() else { return };
+    let Some(port) = std::env::var("CA_SSH_TEST_KBD_PORT").ok().and_then(|p| p.parse::<u16>().ok()) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let kbd_hop = |auth, prompt| HopSpec { port, ..hop(&e, "127.0.0.1", auth, prompt) };
+
+    // Stored password answers the "Password:" question without any prompt.
+    let ui = Arc::new(TestUi::default());
+    let auth = vec![Auth::Password(Zeroizing::new(e.password.clone()))];
+    let conn = SshConnection::connect(vec![kbd_hop(auth, false)], kh(&dir), ui.clone()).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 0);
+
+    // No stored password: asked as a normal password prompt, and reported once accepted.
+    let ui = Arc::new(TestUi { password: Some(e.password.clone()), ..Default::default() });
+    let conn = SshConnection::connect(vec![kbd_hop(vec![], true)], kh(&dir), ui.clone()).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 1);
+    assert_eq!(*ui.accepted.lock().unwrap(), [(0, SecretKind::Password, e.password.clone())]);
+
+    // A wrong stored password leads to a prompt (marked as a retry).
+    let ui = Arc::new(TestUi { password: Some(e.password.clone()), ..Default::default() });
+    let auth = vec![Auth::Password(Zeroizing::new("stale".into()))];
+    let conn = SshConnection::connect(vec![kbd_hop(auth, true)], kh(&dir), ui.clone()).await.unwrap();
+    conn.disconnect().await;
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 1);
+    assert_eq!(ui.accepted.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -150,6 +199,7 @@ async fn key_logins_including_encrypted_key_prompt() {
     let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", auth, true)], kh(&dir), ui.clone()).await.unwrap();
     assert!(run_echo(&conn).await.contains("marker-42"));
     assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 1);
+    assert_eq!(*ui.accepted.lock().unwrap(), [(0, SecretKind::KeyPassphrase, "keypass".to_string())]);
 }
 
 #[tokio::test]

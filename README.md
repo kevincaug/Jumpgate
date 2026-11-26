@@ -27,7 +27,8 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
 - Credential vault: reusable credentials shared by many connections; secrets
   encrypted with your master password (Argon2id + XChaCha20-Poly1305),
   optionally unlocked automatically through the macOS Keychain / Windows
-  Credential Manager
+  Credential Manager; a password typed at a login prompt can be saved to the
+  connection's credential, once the server has accepted it
 - Remote Desktop in tabs: NLA (CredSSP/NTLM) or TLS logon, the remote
   resolution follows the tab size (HiDPI aware) or scales to fit, server
   pointer shapes, keyboard and mouse, Ctrl+Alt+Del, clipboard text sharing in

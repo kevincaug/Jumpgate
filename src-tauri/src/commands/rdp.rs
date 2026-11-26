@@ -18,7 +18,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::{bail_cmd, CmdResult};
-use crate::hops::{effective_username, hops_for};
+use crate::hops::{effective_username, hops_for, save_targets};
 use crate::prompts::{PromptBroker, SessionUi};
 use crate::state::{AppState, RdpSession, SessionSlot};
 
@@ -52,7 +52,7 @@ pub async fn rdp_open(
     scale_factor: u32,
     on_event: Channel<InvokeResponseBody>,
 ) -> CmdResult<()> {
-    let (conn, hops, username, password) = {
+    let (conn, hops, username, password, targets) = {
         let doc = state.doc.lock().unwrap();
         let vault = state.vault.lock().unwrap();
         let conn = doc.connection(connection_id).cloned().ok_or_else(|| anyhow::anyhow!("connection not found"))?;
@@ -67,21 +67,30 @@ pub async fn rdp_open(
             .and_then(|s| s.password.clone())
             .filter(|p| !p.is_empty())
             .map(Zeroizing::new);
-        (conn, hops, username, password)
+        let targets = save_targets(&doc, connection_id);
+        (conn, hops, username, password, targets)
     };
-    let ui = Arc::new(SessionUi {
-        broker: state.prompts.clone(),
-        session_id: session_id.clone(),
-        banner: Box::new(|_| {}),
-    });
+    let ui = Arc::new(SessionUi::new(state.prompts.clone(), session_id.clone(), Box::new(|_| {}), targets));
+    // The RDP server itself comes after its SSH gateways in the hop numbering.
+    let rdp_hop = hops.len();
 
     // Without a stored password, ask for one (RDP needs it up front for NLA).
+    let mut typed_password: Option<Zeroizing<String>> = None;
     let password = match password {
         Some(p) => p,
         None => {
-            let prompt = SecretPrompt { host: conn.name.clone(), username: username.clone(), kind: SecretKind::Password, retry: false };
+            let prompt = SecretPrompt {
+                host: conn.name.clone(),
+                username: username.clone(),
+                kind: SecretKind::Password,
+                retry: false,
+                hop: rdp_hop,
+            };
             match ui.ask_secret(prompt).await {
-                Some(p) => p,
+                Some(p) => {
+                    typed_password = Some(p.clone());
+                    p
+                }
                 None => bail_cmd!("cancelled"),
             }
         }
@@ -218,6 +227,10 @@ pub async fn rdp_open(
     drop(cancel_tx);
     match ready {
         Ok(Ok(())) => {
+            // Logged on, so a typed password was right: save it if asked to.
+            if let Some(pw) = typed_password {
+                ui.secret_accepted(rdp_hop, SecretKind::Password, &pw).await;
+            }
             send_json(&on_event, json!({ "type": "connected" }));
             Ok(())
         }

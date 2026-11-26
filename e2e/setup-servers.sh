@@ -2,6 +2,7 @@
 # Sets up throwaway test servers on a Linux dev box / container (needs root):
 #   - user "tester" / password "testpass123"
 #   - OpenSSH on 127.0.0.1:2222 with password + key auth and TCP forwarding
+#   - OpenSSH on 127.0.0.1:2223 allowing keyboard-interactive only
 #   - xrdp on 127.0.0.1:3389 with an xterm session
 # Keys and config go to $E2E_WORK (default: /tmp/ca-e2e).
 set -euo pipefail
@@ -31,9 +32,17 @@ UsePAM yes
 PidFile $WORK/sshd/sshd.pid
 Subsystem sftp internal-sftp
 CFG
+# A second server on :2223 that only allows keyboard-interactive (PAM), like
+# many hardened or 2FA-enabled hosts.
+sed -e 's/^Port 2222/Port 2223/' -e 's/^PasswordAuthentication yes/PasswordAuthentication no/' \
+    -e 's/^KbdInteractiveAuthentication no/KbdInteractiveAuthentication yes/' \
+    -e "s|^PidFile .*|PidFile $WORK/sshd/sshd-kbd.pid|" sshd_config > sshd_kbd_config
+echo "AuthenticationMethods keyboard-interactive" >> sshd_kbd_config
 mkdir -p /run/sshd
 pkill -f "sshd -f $WORK/sshd/sshd_config" || true
+pkill -f "sshd -f $WORK/sshd/sshd_kbd_config" || true
 /usr/sbin/sshd -f sshd_config -E "$WORK/sshd/sshd.log"
+/usr/sbin/sshd -f "$WORK/sshd/sshd_kbd_config" -E "$WORK/sshd/sshd-kbd.log"
 
 printf '#!/bin/sh\nxsetroot -solid steelblue\nexec xterm -geometry 90x28+20+20\n' > /home/tester/.xsession
 chmod +x /home/tester/.xsession && chown tester:tester /home/tester/.xsession

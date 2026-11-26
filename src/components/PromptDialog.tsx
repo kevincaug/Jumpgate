@@ -14,6 +14,7 @@ export function PromptDialog({ prompt, tabTitle, onAnswer }: Props) {
   const [values, setValues] = useState<string[]>(() =>
     prompt.kind === "keyboardInteractive" ? prompt.data.prompts.map(() => "") : [""],
   );
+  const [save, setSave] = useState(true);
   const cancel = () => onAnswer(null);
   const context = tabTitle ? <span className="hint"> · {tabTitle}</span> : null;
 
@@ -96,7 +97,8 @@ export function PromptDialog({ prompt, tabTitle, onAnswer }: Props) {
   if (prompt.kind === "secret") {
     const d = prompt.data;
     const isPass = d.kind === "keyPassphrase";
-    const submit = () => onAnswer(values[0]);
+    const canSave = d.saveTo?.vault === "unlocked";
+    const submit = () => onAnswer(d.saveTo ? { value: values[0], save: canSave && save } : values[0]);
     return (
       <Modal
         title={<>{isPass ? "Private key passphrase" : "Password"}{context}</>}
@@ -117,6 +119,23 @@ export function PromptDialog({ prompt, tabTitle, onAnswer }: Props) {
           </div>
           <label>{isPass ? "Passphrase" : "Password"}</label>
           <input type="password" autoFocus value={values[0]} onChange={(e) => setValues([e.target.value])} />
+          {d.saveTo && (
+            <>
+              <span />
+              {canSave ? (
+                <label className="check">
+                  <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
+                  Save to credential “{d.saveTo.credential}” once it works
+                </label>
+              ) : (
+                <span className="hint">
+                  {d.saveTo.vault === "locked"
+                    ? `Unlock the vault to save this to “${d.saveTo.credential}”.`
+                    : `Create a vault (under Credentials) to save this to “${d.saveTo.credential}”.`}
+                </span>
+              )}
+            </>
+          )}
         </form>
       </Modal>
     );

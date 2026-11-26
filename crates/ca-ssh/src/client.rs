@@ -22,6 +22,10 @@ pub trait Interaction: Send + Sync + 'static {
     async fn keyboard_interactive(&self, prompt: KbdPrompt) -> Option<Vec<String>>;
     async fn ask_secret(&self, prompt: SecretPrompt) -> Option<Zeroizing<String>>;
     async fn banner(&self, _host: &str, _text: &str) {}
+    /// A secret typed into [`Interaction::ask_secret`] turned out to be right:
+    /// the server accepted the password, or the key decrypted. `hop` is the
+    /// index of the hop in the chain, as in [`SecretPrompt::hop`].
+    async fn secret_accepted(&self, _hop: usize, _kind: SecretKind, _secret: &Zeroizing<String>) {}
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -32,9 +36,11 @@ pub struct SecretPrompt {
     pub kind: SecretKind,
     /// Set when a previous attempt failed.
     pub retry: bool,
+    /// Index of the hop in the connection chain (0 = first jump host).
+    pub hop: usize,
 }
 
-#[derive(Clone, Copy, Debug, serde::Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, serde::Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub enum SecretKind {
     Password,
@@ -153,7 +159,7 @@ impl SshConnection {
         let mut handles: Vec<Handle<ClientHandler>> = Vec::with_capacity(hops.len());
         let mut forwards = crate::forward::RemoteForwards::default();
         let mut label = String::new();
-        for hop in hops {
+        for (index, hop) in hops.into_iter().enumerate() {
             let config = Arc::new(client::Config {
                 inactivity_timeout: None,
                 keepalive_interval: (hop.keepalive_secs > 0).then(|| Duration::from_secs(hop.keepalive_secs.into())),
@@ -193,7 +199,7 @@ impl SshConnection {
                         .map_err(|e| map_connect_error(e, &hop.label))?
                 }
             };
-            authenticate(&mut handle, &hop, ui.as_ref()).await?;
+            authenticate(&mut handle, &hop, index, ui.as_ref()).await?;
             label = hop.label.clone();
             handles.push(handle);
         }
@@ -242,7 +248,12 @@ fn allows(methods: &Option<MethodSet>, kind: MethodKind) -> bool {
     methods.as_ref().is_none_or(|m| m.contains(&kind))
 }
 
-async fn authenticate(h: &mut Handle<ClientHandler>, hop: &HopSpec, ui: &dyn Interaction) -> Result<(), SshError> {
+async fn authenticate(
+    h: &mut Handle<ClientHandler>,
+    hop: &HopSpec,
+    index: usize,
+    ui: &dyn Interaction,
+) -> Result<(), SshError> {
     let user = hop.username.clone();
     let failed = || SshError::AuthFailed { user: hop.username.clone(), host: hop.label.clone() };
 
@@ -269,7 +280,7 @@ async fn authenticate(h: &mut Handle<ClientHandler>, hop: &HopSpec, ui: &dyn Int
                 if !allows(&methods, MethodKind::PublicKey) {
                     continue;
                 }
-                let key = decode_key(text, passphrase.as_deref().map(|s| s.as_str()), hop, ui).await?;
+                let key = decode_key(text, passphrase.as_deref().map(|s| s.as_str()), hop, index, ui).await?;
                 try_key(h, &user, key).await?
             }
             Auth::KeyFile { path, passphrase } => {
@@ -279,7 +290,7 @@ async fn authenticate(h: &mut Handle<ClientHandler>, hop: &HopSpec, ui: &dyn Int
                 let text = Zeroizing::new(
                     std::fs::read_to_string(path).map_err(|e| SshError::BadKey(format!("{}: {e}", path.display())))?,
                 );
-                let key = decode_key(&text, passphrase.as_deref().map(|s| s.as_str()), hop, ui).await?;
+                let key = decode_key(&text, passphrase.as_deref().map(|s| s.as_str()), hop, index, ui).await?;
                 try_key(h, &user, key).await?
             }
         };
@@ -294,23 +305,27 @@ async fn authenticate(h: &mut Handle<ClientHandler>, hop: &HopSpec, ui: &dyn Int
     }
 
     // Many servers only offer keyboard-interactive for passwords.
+    let mut prompted = false;
     if allows(&methods, MethodKind::KeyboardInteractive) && (stored_password.is_some() || hop.allow_prompt) {
         let prompt_ui = hop.allow_prompt.then_some(ui);
-        if keyboard_interactive(h, hop, stored_password.as_ref(), prompt_ui).await? {
+        if keyboard_interactive(h, hop, index, stored_password.as_ref(), prompt_ui, &mut prompted).await? {
             return Ok(());
         }
     }
 
-    if hop.allow_prompt && allows(&methods, MethodKind::Password) {
+    // Don't ask a second round of passwords if keyboard-interactive already did.
+    if hop.allow_prompt && !prompted && allows(&methods, MethodKind::Password) {
         for attempt in 0..MAX_PASSWORD_ATTEMPTS {
             let prompt = SecretPrompt {
                 host: hop.label.clone(),
                 username: user.clone(),
                 kind: SecretKind::Password,
                 retry: attempt > 0 || stored_password.is_some(),
+                hop: index,
             };
             let Some(pw) = ui.ask_secret(prompt).await else { return Err(SshError::Cancelled) };
             if h.authenticate_password(&user, pw.as_str()).await?.success() {
+                ui.secret_accepted(index, SecretKind::Password, &pw).await;
                 return Ok(());
             }
         }
@@ -331,6 +346,7 @@ async fn decode_key(
     text: &str,
     passphrase: Option<&str>,
     hop: &HopSpec,
+    index: usize,
     ui: &dyn Interaction,
 ) -> Result<PrivateKey, SshError> {
     match keys::decode_secret_key(text, passphrase) {
@@ -343,10 +359,14 @@ async fn decode_key(
                     username: hop.username.clone(),
                     kind: SecretKind::KeyPassphrase,
                     retry,
+                    hop: index,
                 };
                 let Some(pass) = ui.ask_secret(prompt).await else { return Err(SshError::Cancelled) };
                 match keys::decode_secret_key(text, Some(pass.as_str())) {
-                    Ok(k) => return Ok(k),
+                    Ok(k) => {
+                        ui.secret_accepted(index, SecretKind::KeyPassphrase, &pass).await;
+                        return Ok(k);
+                    }
                     Err(_) => retry = true,
                 }
             }
@@ -362,37 +382,70 @@ fn looks_encrypted(text: &str, err: &keys::Error) -> bool {
         || text.lines().any(|l| l.starts_with("Encryption:") && !l.contains("none"))
 }
 
+/// Keyboard-interactive login. A lone hidden "Password:" question is
+/// answered with the stored password, or asked as an ordinary password
+/// prompt (so it can be saved); anything else (one-time codes, several
+/// questions) is shown as is. Sets `prompted` when the user was asked for a
+/// password here.
 async fn keyboard_interactive(
     h: &mut Handle<ClientHandler>,
     hop: &HopSpec,
+    index: usize,
     password: Option<&Zeroizing<String>>,
     ui: Option<&dyn Interaction>,
+    prompted: &mut bool,
 ) -> Result<bool, SshError> {
-    let mut password_used = false;
-    let mut resp = h.authenticate_keyboard_interactive_start(&hop.username, None).await?;
+    let mut stored_tried = false;
+    let mut attempts = 0;
     loop {
-        match resp {
-            KeyboardInteractiveAuthResponse::Success => return Ok(true),
-            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
-            KeyboardInteractiveAuthResponse::InfoRequest { name, instructions, prompts } => {
-                let answers = if prompts.is_empty() {
-                    Vec::new()
-                } else if let (Some(pw), false, 1) = (password, password_used, prompts.len()) {
-                    if !prompts[0].echo && prompts[0].prompt.to_lowercase().contains("password") {
-                        password_used = true;
-                        vec![pw.to_string()]
-                    } else if let Some(ui) = ui {
-                        ask_kbd(ui, hop, name, instructions, &prompts).await?
-                    } else {
-                        return Ok(false);
-                    }
-                } else if let Some(ui) = ui {
-                    ask_kbd(ui, hop, name, instructions, &prompts).await?
-                } else {
-                    return Ok(false);
-                };
-                resp = h.authenticate_keyboard_interactive_respond(answers).await?;
+        let mut typed: Option<Zeroizing<String>> = None;
+        let mut used_stored = false;
+        let mut resp = h.authenticate_keyboard_interactive_start(&hop.username, None).await?;
+        let accepted = loop {
+            match resp {
+                KeyboardInteractiveAuthResponse::Success => break true,
+                KeyboardInteractiveAuthResponse::Failure { .. } => break false,
+                KeyboardInteractiveAuthResponse::InfoRequest { name, instructions, prompts } => {
+                    let password_question =
+                        prompts.len() == 1 && !prompts[0].echo && prompts[0].prompt.to_lowercase().contains("password");
+                    let answers = match (password_question, password, ui) {
+                        _ if prompts.is_empty() => Vec::new(),
+                        (true, Some(pw), _) if !stored_tried => {
+                            stored_tried = true;
+                            used_stored = true;
+                            vec![pw.to_string()]
+                        }
+                        (true, _, Some(ui)) if typed.is_none() => {
+                            attempts += 1;
+                            *prompted = true;
+                            let prompt = SecretPrompt {
+                                host: hop.label.clone(),
+                                username: hop.username.clone(),
+                                kind: SecretKind::Password,
+                                retry: attempts > 1 || stored_tried,
+                                hop: index,
+                            };
+                            let pw = ui.ask_secret(prompt).await.ok_or(SshError::Cancelled)?;
+                            let answer = vec![pw.to_string()];
+                            typed = Some(pw);
+                            answer
+                        }
+                        (_, _, Some(ui)) => ask_kbd(ui, hop, name, instructions, &prompts).await?,
+                        (_, _, None) => return Ok(false),
+                    };
+                    resp = h.authenticate_keyboard_interactive_respond(answers).await?;
+                }
             }
+        };
+        if accepted {
+            if let (Some(ui), Some(pw)) = (ui, &typed) {
+                ui.secret_accepted(index, SecretKind::Password, pw).await;
+            }
+            return Ok(true);
+        }
+        // A wrong stored or typed password: ask (again), a few times.
+        if !((typed.is_some() || used_stored) && ui.is_some() && attempts < MAX_PASSWORD_ATTEMPTS) {
+            return Ok(false);
         }
     }
 }

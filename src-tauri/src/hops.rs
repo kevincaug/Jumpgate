@@ -21,6 +21,29 @@ pub fn hops_for(doc: &Document, vault: Option<&Vault>, target_id: Uuid) -> Resul
     Ok(chain.into_iter().map(|c| hop_for(doc, vault, c)).collect())
 }
 
+/// Where a password typed for a hop can be saved.
+#[derive(Clone)]
+pub struct SaveTarget {
+    pub credential_id: Uuid,
+    pub name: String,
+}
+
+/// For each hop of the chain to `target_id` (gateways first, then the target
+/// itself, also for RDP), the credential a typed password belongs to.
+pub fn save_targets(doc: &Document, target_id: Uuid) -> Vec<Option<SaveTarget>> {
+    let Some(target) = doc.connection(target_id) else { return Vec::new() };
+    let mut chain = doc.gateway_chain(target_id).unwrap_or_default();
+    chain.push(target);
+    chain
+        .into_iter()
+        .map(|c| {
+            c.credential_id
+                .and_then(|id| doc.credential(id))
+                .map(|cr| SaveTarget { credential_id: cr.id, name: if cr.name.is_empty() { cr.username.clone() } else { cr.name.clone() } })
+        })
+        .collect()
+}
+
 pub fn effective_username(doc: &Document, conn: &Connection) -> String {
     conn.username
         .clone()
