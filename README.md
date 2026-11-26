@@ -33,8 +33,9 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
   pointer shapes, keyboard and mouse, Ctrl+Alt+Del, clipboard text sharing in
   both directions; certificates are confirmed once and remembered
 - RDP through an SSH gateway / jump host chain, without opening local ports
-- Import from Royal TS (`.rtsz`), mRemoteNG (`confCons.xml`, including saved
-  passwords), `.rdp` files, `~/.ssh/config` (ProxyJump and port forwards
+- Import from Royal TS (`.rtsz`: folders, connections and credentials with
+  user names; Royal keeps passwords encrypted), mRemoteNG (`confCons.xml`,
+  including saved passwords), `.rdp` files, `~/.ssh/config` (ProxyJump and port forwards
   included) and CSV spreadsheets
 
 **Not yet**

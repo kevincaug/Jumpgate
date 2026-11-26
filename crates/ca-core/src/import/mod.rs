@@ -74,6 +74,8 @@ pub struct Imported {
     pub secrets: HashMap<Uuid, Secret>,
     /// Things that could not be imported, for the user to review.
     pub warnings: Vec<String>,
+    /// A name for the import folder taken from the source (e.g. the Royal TS document name).
+    pub suggested_name: Option<String>,
     #[serde(skip)]
     folder_paths: HashMap<(Option<Uuid>, String), Uuid>,
     #[serde(skip)]
@@ -122,6 +124,26 @@ impl Imported {
             notes: "Imported".into(),
         });
         self.secrets.insert(id, Secret::with_password(password));
+        self.login_keys.insert(key, id);
+        id
+    }
+
+    /// A credential known by name in the source whose password could not be
+    /// imported; the user is asked for it when connecting.
+    pub fn user_credential(&mut self, name: &str, username: &str) -> Uuid {
+        let key = (name.to_lowercase(), username.to_lowercase(), "named".to_string());
+        if let Some(id) = self.login_keys.get(&key) {
+            return *id;
+        }
+        let id = Uuid::new_v4();
+        self.credentials.push(Credential {
+            id,
+            name: if name.trim().is_empty() { username.to_string() } else { name.trim().to_string() },
+            username: username.to_string(),
+            kind: CredentialKind::Password,
+            key_path: None,
+            notes: "Imported without its password".into(),
+        });
         self.login_keys.insert(key, id);
         id
     }

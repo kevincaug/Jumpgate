@@ -31,6 +31,7 @@ pub enum ImportPreview {
         passwords: usize,
         warnings: Vec<String>,
         rows: Vec<PreviewRow>,
+        suggested_name: Option<String>,
     },
 }
 
@@ -87,6 +88,7 @@ pub async fn import_preview(kind: ImportKind, paths: Vec<PathBuf>, password: Opt
         passwords: imp.secrets.len(),
         warnings: imp.warnings.clone(),
         rows,
+        suggested_name: imp.suggested_name.clone(),
     })
 }
 

@@ -8,7 +8,7 @@ import { Modal } from "./Modal";
 type Kind = "royalTs" | "mRemoteNg" | "rdpFiles" | "sshConfig" | "csv";
 
 const SOURCES: { kind: Kind; label: string; hint: string; extensions: string[]; multiple?: boolean }[] = [
-  { kind: "royalTs", label: "Royal TS / Royal TSX", hint: "A Royal TS document (.rtsz). Folders, hosts and user names; passwords are not imported.", extensions: ["rtsz", "rtsx", "xml"] },
+  { kind: "royalTs", label: "Royal TS / Royal TSX", hint: "A Royal TS document (.rtsz): folders, connections and credentials with their user names. Royal keeps passwords encrypted, so you enter them once when connecting.", extensions: ["rtsz", "rtsx", "xml"] },
   { kind: "mRemoteNg", label: "mRemoteNG", hint: "confCons.xml, including saved passwords.", extensions: ["xml"] },
   { kind: "rdpFiles", label: "Remote Desktop files", hint: "One or more .rdp files saved by mstsc or the Windows App.", extensions: ["rdp"], multiple: true },
   { kind: "sshConfig", label: "OpenSSH config", hint: "~/.ssh/config: hosts, users, keys, ProxyJump and port forwards.", extensions: [] },
@@ -25,7 +25,17 @@ interface PreviewRow {
 
 type Preview =
   | { status: "needsPassword" }
-  | { status: "ok"; ssh: number; rdp: number; folders: number; credentials: number; passwords: number; warnings: string[]; rows: PreviewRow[] };
+  | {
+      status: "ok";
+      ssh: number;
+      rdp: number;
+      folders: number;
+      credentials: number;
+      passwords: number;
+      warnings: string[];
+      rows: PreviewRow[];
+      suggestedName: string | null;
+    };
 
 interface Props {
   vault: VaultStatus;
@@ -57,7 +67,7 @@ export function ImportDialog({ vault, onOpenVault, onImported, onClose }: Props)
       } else {
         setNeedsPassword(false);
         setPreview(p);
-        setFolderName(`Imported from ${source.label}`);
+        setFolderName(p.suggestedName?.trim() || `Imported from ${source.label}`);
       }
     } catch (e) {
       setError(errorText(e));

@@ -15,7 +15,7 @@ run() { # name script
   local data="$WORK/data-$1"
   rm -rf "$data" && mkdir -p "$data"
   node "$ROOT/e2e/seed.mjs" "$data/connections.json" "$WORK/sshd/client_ed25519"
-  pkill -f tauri-driver || true
+  pkill -x tauri-driver || true
   CONNECTAGGREGATOR_DATA_DIR="$data" tauri-driver >"$WORK/driver-$1.log" 2>&1 &
   sleep 1
   node "$ROOT/e2e/$2" "$APP" "$WORK/shots"
