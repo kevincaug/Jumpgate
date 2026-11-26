@@ -37,6 +37,12 @@ pub fn settings_set(state: State<'_, AppState>, settings: Settings) -> CmdResult
     Ok(())
 }
 
+/// Monospace font families installed on this computer (for the font picker).
+#[tauri::command]
+pub async fn system_monospace_fonts() -> CmdResult<Vec<String>> {
+    Ok(tokio::task::spawn_blocking(crate::settings::monospace_fonts).await?)
+}
+
 #[tauri::command]
 pub fn doc_load(state: State<'_, AppState>) -> Document {
     state.doc.lock().unwrap().clone()

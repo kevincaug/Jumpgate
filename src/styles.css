@@ -281,3 +281,18 @@ table.grid input, table.grid select { width: 100%; }
 .segmented button + button { border-left: 1px solid var(--border); }
 .segmented button.active { background: var(--accent); color: var(--accent-text); }
 .segmented svg { width: 15px; height: 15px; }
+.preview-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+.term-preview-wrap { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.term-preview {
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px;
+  white-space: pre; overflow: hidden; user-select: none;
+}
+.term-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin-top: 8px; }
+.term-swatches span { height: 12px; border-radius: 2px; }
+.scheme-editor-body { display: grid; grid-template-columns: 1fr 300px; gap: 16px; align-items: start; }
+.color-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 12px; }
+.color-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.color-row { display: grid; grid-template-columns: 28px 1fr; grid-template-rows: auto auto; align-items: center; column-gap: 6px; }
+.color-row input[type=color] { grid-row: span 2; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer; }
+.color-row .color-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.color-row input[type=text] { padding: 1px 4px; font-size: 11px; width: 100%; }

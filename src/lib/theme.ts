@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { createContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 export type ThemeMode = "system" | "light" | "dark";
 export type Theme = "light" | "dark";
@@ -66,6 +66,3 @@ export function useEffectiveTheme(mode: ThemeMode): Theme {
   }, [mode]);
   return resolveTheme(mode, system);
 }
-
-/** The effective theme, for components that draw their own colours (terminals). */
-export const ThemeContext = createContext<Theme>("dark");

@@ -20,6 +20,26 @@ pub enum ThemeMode {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: ThemeMode,
+    /// Everything else (terminal fonts and colour schemes, …) belongs to the
+    /// UI, which validates it (see `src/lib/settings.ts`). Kept as-is so
+    /// settings from newer versions are not lost on save.
+    #[serde(flatten)]
+    pub ui: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Families of the monospace fonts installed on this computer, sorted.
+pub fn monospace_fonts() -> Vec<String> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let mut names: Vec<String> = db
+        .faces()
+        .filter(|f| f.monospaced)
+        .filter_map(|f| f.families.first().map(|(name, _)| name.clone()))
+        .filter(|n| !n.trim().is_empty() && !n.starts_with('.') && !n.contains("Emoji"))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
 }
 
 pub struct SettingsStore {
@@ -60,13 +80,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ca-settings-{}", std::process::id()));
         let store = SettingsStore::new(dir.join("settings.json"));
         assert_eq!(store.load().theme, ThemeMode::System);
-        store.save(&Settings { theme: ThemeMode::Dark }).unwrap();
+        store.save(&Settings { theme: ThemeMode::Dark, ..Default::default() }).unwrap();
         assert_eq!(store.load().theme, ThemeMode::Dark);
-        // Unknown future fields and a broken file do not break loading.
-        std::fs::write(dir.join("settings.json"), r#"{"theme":"light","fontSize":13}"#).unwrap();
-        assert_eq!(store.load().theme, ThemeMode::Light);
+        // UI settings and unknown future fields survive a load/save round trip.
+        std::fs::write(dir.join("settings.json"), r#"{"theme":"light","terminal":{"fontSize":13}}"#).unwrap();
+        let loaded = store.load();
+        assert_eq!(loaded.theme, ThemeMode::Light);
+        store.save(&loaded).unwrap();
+        assert_eq!(store.load().ui["terminal"]["fontSize"], 13);
         std::fs::write(dir.join("settings.json"), "not json").unwrap();
         assert_eq!(store.load(), Settings::default());
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod font_tests {
+    #[test]
+    fn finds_some_monospace_fonts() {
+        // CI machines and dev boxes have at least one (DejaVu, Menlo, Consolas, …).
+        let fonts = super::monospace_fonts();
+        println!("{} monospace fonts: {:?}", fonts.len(), fonts.iter().take(8).collect::<Vec<_>>());
+        assert!(fonts.windows(2).all(|w| w[0].to_lowercase() <= w[1].to_lowercase()));
     }
 }

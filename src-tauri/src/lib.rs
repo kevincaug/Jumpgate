@@ -36,6 +36,7 @@ pub fn run() {
             doc::doc_save,
             doc::settings_get,
             doc::settings_set,
+            doc::system_monospace_fonts,
             vault::vault_status,
             vault::vault_create,
             vault::vault_unlock,

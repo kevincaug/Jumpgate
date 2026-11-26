@@ -7,7 +7,9 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/api";
-import { ThemeContext, type Theme } from "../lib/theme";
+import { AppearanceContext } from "../lib/appearance";
+import { activeScheme, fontStack } from "../lib/settings";
+import { xtermTheme } from "../lib/terminalSchemes";
 import type { Connection, TunnelStatus } from "../lib/types";
 import { SftpPanel } from "./SftpPanel";
 
@@ -22,55 +24,7 @@ interface Props {
   notify: (msg: string, error?: boolean) => void;
 }
 
-const DARK = {
-  background: "#0b0e12",
-  foreground: "#d8dee9",
-  cursor: "#d8dee9",
-  selectionBackground: "#3b4b63",
-  black: "#1d2128",
-  red: "#e06c75",
-  green: "#98c379",
-  yellow: "#e5c07b",
-  blue: "#61afef",
-  magenta: "#c678dd",
-  cyan: "#56b6c2",
-  white: "#dcdfe4",
-  brightBlack: "#5c6370",
-  brightRed: "#f28b94",
-  brightGreen: "#b5e08f",
-  brightYellow: "#f0d197",
-  brightBlue: "#8cc8ff",
-  brightMagenta: "#dc9ef0",
-  brightCyan: "#7fd3dd",
-  brightWhite: "#ffffff",
-};
 
-/** One Light-style palette, readable on a light background. */
-const LIGHT = {
-  background: "#fafafa",
-  foreground: "#383a42",
-  cursor: "#526fff",
-  cursorAccent: "#fafafa",
-  selectionBackground: "#bfceff",
-  black: "#383a42",
-  red: "#e45649",
-  green: "#50a14f",
-  yellow: "#c18401",
-  blue: "#4078f2",
-  magenta: "#a626a4",
-  cyan: "#0184bc",
-  white: "#a0a1a7",
-  brightBlack: "#4f525e",
-  brightRed: "#e06c75",
-  brightGreen: "#3e953a",
-  brightYellow: "#d08a00",
-  brightBlue: "#61afef",
-  brightMagenta: "#c678dd",
-  brightCyan: "#2a9fb5",
-  brightWhite: "#ffffff",
-};
-
-const palette = (t: Theme) => (t === "light" ? LIGHT : DARK);
 
 const isMac = navigator.platform.toUpperCase().includes("MAC");
 
@@ -84,7 +38,9 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
   const [tunnelsOpen, setTunnelsOpen] = useState(false);
   const [tunnels, setTunnels] = useState<TunnelStatus[]>([]);
   const statusRef = useRef(status);
-  const theme = useContext(ThemeContext);
+  const { theme, terminal: look } = useContext(AppearanceContext);
+  const scheme = activeScheme(look, theme);
+  const fontSize = connection.ssh.fontSize ?? look.fontSize;
 
   const updateStatus = useCallback(
     (s: SessionStatus) => {
@@ -106,13 +62,15 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
   // Create the terminal and connect once per session id.
   useEffect(() => {
     const term = new Terminal({
-      fontFamily: '"SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace',
-      fontSize: connection.ssh.fontSize ?? 14,
-      cursorBlink: true,
+      fontFamily: fontStack(look),
+      fontSize,
+      lineHeight: look.lineHeight,
+      cursorStyle: look.cursorStyle,
+      cursorBlink: look.cursorBlink,
       scrollback: 10000,
       allowProposedApi: true,
       macOptionIsMeta: true,
-      theme: palette(theme),
+      theme: xtermTheme(scheme),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -197,10 +155,28 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
-  // Follow the app theme.
+  // Follow the app theme and the terminal settings, live.
+  const fonts = fontStack(look);
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = palette(theme);
-  }, [theme]);
+    const term = termRef.current;
+    if (!term) return;
+    term.options.theme = xtermTheme(scheme);
+    term.options.cursorStyle = look.cursorStyle;
+    term.options.cursorBlink = look.cursorBlink;
+    if (term.options.fontFamily !== fonts || term.options.fontSize !== fontSize || term.options.lineHeight !== look.lineHeight) {
+      term.options.fontFamily = fonts;
+      term.options.fontSize = fontSize;
+      term.options.lineHeight = look.lineHeight;
+      // Cell size changed: refit (sends the new size to the server).
+      requestAnimationFrame(() => {
+        try {
+          fitRef.current?.fit();
+        } catch {
+          /* hidden */
+        }
+      });
+    }
+  }, [scheme, fonts, fontSize, look.lineHeight, look.cursorStyle, look.cursorBlink]);
 
   // Keep the terminal sized to its container.
   useEffect(() => {
@@ -301,7 +277,12 @@ export function TerminalTab({ sessionId, connection, active, onStatus, onReconne
         </div>
       )}
       <div className="session-body">
-        <div className="terminal-host" ref={hostRef} onMouseDown={() => setTunnelsOpen(false)} />
+        <div
+          className="terminal-host"
+          ref={hostRef}
+          style={{ background: scheme.colors.background }}
+          onMouseDown={() => setTunnelsOpen(false)}
+        />
         {showFiles && status === "connected" && <SftpPanel sessionId={sessionId} notify={notify} />}
       </div>
     </>

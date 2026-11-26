@@ -1,20 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { ContextMenu, type MenuState } from "./components/ContextMenu";
 import { CredentialsDialog } from "./components/CredentialsDialog";
 import { ImportDialog } from "./components/ImportDialog";
 import { PromptDialog } from "./components/PromptDialog";
 import { RdpTab } from "./components/RdpTab";
-import { SettingsDialog, type Settings } from "./components/SettingsDialog";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { AppearanceContext } from "./lib/appearance";
+import { DEFAULT_SETTINGS, normalizeSettings, type AppSettings } from "./lib/settings";
 import { Sidebar, type TreeActions } from "./components/Sidebar";
 import { TerminalTab, type SessionStatus } from "./components/TerminalTab";
 import { TextPrompt } from "./components/TextPrompt";
 import { VaultDialog } from "./components/VaultDialog";
 import { api, errorText, type AppInfo } from "./lib/api";
-import { applyThemeMode, cachedThemeMode, isThemeMode, ThemeContext, useEffectiveTheme } from "./lib/theme";
+import { applyThemeMode, cachedThemeMode, useEffectiveTheme } from "./lib/theme";
 import { credentialsUsedBy, deleteConnection, deleteFolder, moveItem, upsert } from "./lib/tree";
 import {
   newConnection,
@@ -64,8 +66,9 @@ export default function App() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem("ca.sidebarWidth")) || 280);
-  const [settings, setSettings] = useState<Settings>(() => ({ theme: cachedThemeMode() }));
+  const [settings, setSettings] = useState<AppSettings>(() => ({ ...DEFAULT_SETTINGS, theme: cachedThemeMode() }));
   const theme = useEffectiveTheme(settings.theme);
+  const appearance = useMemo(() => ({ theme, terminal: settings.terminal }), [theme, settings.terminal]);
 
   const notify = useCallback((text: string, error = false) => {
     const id = ++toastSeq;
@@ -84,12 +87,11 @@ export default function App() {
           api.docLoad(),
           api.vaultStatus(),
           api.appInfo(),
-          invoke<Settings>("settings_get"),
+          invoke<unknown>("settings_get"),
         ]);
-        if (isThemeMode(st.theme)) {
-          setSettings(st);
-          applyThemeMode(st.theme);
-        }
+        const loaded = normalizeSettings(st);
+        setSettings(loaded);
+        applyThemeMode(loaded.theme);
         docRef.current = d;
         setDoc(d);
         setVault(v);
@@ -223,7 +225,7 @@ export default function App() {
       connections: d.connections.map((x) => (x.credentialId === c.id ? { ...x, credentialId: null } : x)),
     }));
 
-  const changeSettings = (next: Settings) => {
+  const changeSettings = (next: AppSettings) => {
     setSettings(next);
     applyThemeMode(next.theme);
     invoke("settings_set", { settings: next }).catch((e) => notify(`Could not save settings: ${errorText(e)}`, true));
@@ -252,7 +254,7 @@ export default function App() {
   const connectionFor = (id: string) => doc.connections.find((c) => c.id === id);
 
   return (
-    <ThemeContext.Provider value={theme}>
+    <AppearanceContext.Provider value={appearance}>
       <div className="app">
         <Sidebar
           doc={doc}
@@ -424,7 +426,7 @@ export default function App() {
           />
         )}
         {dialog?.kind === "settings" && (
-          <SettingsDialog settings={settings} onChange={changeSettings} onClose={popDialog} />
+          <SettingsDialog settings={settings} theme={theme} onChange={changeSettings} onClose={popDialog} />
         )}
         {dialog?.kind === "import" && (
           <ImportDialog
@@ -475,6 +477,6 @@ export default function App() {
           ))}
         </div>
       </div>
-    </ThemeContext.Provider>
+    </AppearanceContext.Provider>
   );
 }
