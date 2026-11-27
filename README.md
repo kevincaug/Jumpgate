@@ -122,7 +122,9 @@ Test builds of every push are also available from the latest run of the
 ## Releasing
 
 1. Set the new version in `Cargo.toml` (`[workspace.package]`) and
-   `package.json` (and run `npm install` to update `package-lock.json`).
+   `package.json`, then run `npm install` and `cargo check` so
+   `package-lock.json` and `Cargo.lock` follow. The Release workflow refuses
+   a tag that doesn't match all of them.
 2. Commit, then tag and push: `git tag -a v0.2.0 -m "What's new…"` and
    `git push origin v0.2.0`. The tag message becomes the release notes
    (with a plain tag, the commit titles since the last release are used).

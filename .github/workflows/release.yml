@@ -69,6 +69,8 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Build installers and signed update files
+        # bash on Windows too: PowerShell's npm wrapper may not pass on `--`.
+        shell: bash
         run: npm run tauri build -- ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -100,15 +102,9 @@ jobs:
           pattern: release-*
           path: release
           merge-multiple: true
-      - name: Name the macOS update after the version
-        run: |
-          set -euo pipefail
-          VERSION="${TAG#v}"
-          cd release
-          tarball=$(ls *.app.tar.gz)
-          mv "$tarball" "ConnectAggregator_${VERSION}_universal.app.tar.gz"
-          mv "$tarball.sig" "ConnectAggregator_${VERSION}_universal.app.tar.gz.sig"
-          ls -l
+      # Each artifact keeps its bundle folders (dmg/, macos/, nsis/, msi/).
+      - name: Put the files in one folder
+        run: bash scripts/release-prepare.sh release "${TAG#v}"
       - name: Release notes
         run: |
           set -euo pipefail
@@ -121,6 +117,15 @@ jobs:
             git log --no-merges --format='- %s' "$range" | head -n 100 > notes.md
           fi
           cat notes.md
+      # Before anything is created: fails if an update is missing or not
+      # signed with the key whose public half is built into the app.
+      - name: Write latest.json and check every signature
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          node scripts/release-manifest.mjs manifest release "$VERSION" \
+            "https://github.com/$RELEASES_REPO/releases/download/$TAG" notes.md > latest.json
+          cat latest.json
       - name: Create the draft release and upload the files
         run: |
           set -euo pipefail
@@ -133,14 +138,6 @@ jobs:
           gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1 \
             || gh release create "$TAG" --repo "$RELEASES_REPO" --draft --target main \
                  --title "ConnectAggregator $VERSION" --notes-file notes.md
-          gh release upload "$TAG" release/* --repo "$RELEASES_REPO" --clobber
-      - name: Write latest.json for the updater
-        run: |
-          set -euo pipefail
-          VERSION="${TAG#v}"
-          node scripts/release-manifest.mjs manifest release "$VERSION" \
-            "https://github.com/$RELEASES_REPO/releases/download/$TAG" notes.md > latest.json
-          cat latest.json
-          gh release upload "$TAG" latest.json --repo "$RELEASES_REPO" --clobber
+          gh release upload "$TAG" release/* latest.json --repo "$RELEASES_REPO" --clobber
       - name: Publish
         run: gh release edit "$TAG" --repo "$RELEASES_REPO" --draft=false --latest

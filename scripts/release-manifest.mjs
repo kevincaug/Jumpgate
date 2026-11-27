@@ -6,7 +6,9 @@
 //
 //   node scripts/release-manifest.mjs manifest <dir> <version> <downloadBase> <notesFile>
 //     Prints latest.json for the Tauri updater from the update files in <dir>
-//     (*.app.tar.gz, *-setup.exe, *.msi, each with its .sig).
+//     (*.app.tar.gz, *-setup.exe, *.msi, each with its .sig), after checking
+//     every signature against the public key built into the app.
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +18,45 @@ export function versionFromTag(tag) {
   const m = /^v(\d+\.\d+\.\d+)$/.exec(tag);
   if (!m) throw new Error(`tag must look like v1.2.3: ${tag}`);
   return m[1];
+}
+
+/** The lines of a Tauri key or signature file (base64 of minisign's text format). */
+const minisignLines = (base64Text) => Buffer.from(base64Text.trim(), "base64").toString("utf8").split("\n");
+
+/**
+ * Checks a minisign signature as made by `tauri signer` (the updater's own
+ * check): the key id must be the public key's, and the Ed25519 signature
+ * must match the file (prehashed with BLAKE2b-512 for "ED" signatures).
+ * Throws with the reason when it doesn't.
+ */
+export function verifySignature(file, sigText, pubkeyText) {
+  const sig = Buffer.from(minisignLines(sigText)[1], "base64");
+  const pub = Buffer.from(minisignLines(pubkeyText)[1], "base64");
+  if (sig.length !== 74 || pub.length !== 42) throw new Error("not a minisign signature or public key");
+  if (!sig.subarray(2, 10).equals(pub.subarray(2, 10))) {
+    throw new Error("signed with a different key than the app's public key (plugins.updater.pubkey)");
+  }
+  const algorithm = sig.subarray(0, 2).toString("latin1");
+  const message = algorithm === "ED" ? createHash("blake2b512").update(file).digest() : file;
+  const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pub.subarray(10).toString("base64url") }, format: "jwk" });
+  if (!verify(null, message, key, sig.subarray(10))) throw new Error("signature does not match the file");
+}
+
+/** The update files in `dir` with their signatures, each verified against `pubkeyText`. */
+export function readAssets(dir, pubkeyText) {
+  const files = readdirSync(dir);
+  return files
+    .filter((f) => f.endsWith(".app.tar.gz") || f.endsWith("-setup.exe") || f.endsWith(".msi"))
+    .map((name) => {
+      if (!files.includes(`${name}.sig`)) throw new Error(`${name} has no signature (${name}.sig)`);
+      const signature = readFileSync(join(dir, `${name}.sig`), "utf8").trim();
+      try {
+        verifySignature(readFileSync(join(dir, name)), signature, pubkeyText);
+      } catch (e) {
+        throw new Error(`${name}: ${e.message}`);
+      }
+      return { name, signature };
+    });
 }
 
 /**
@@ -45,31 +86,45 @@ export function buildManifest({ version, notes, pubDate, downloadBase, assets })
   return { version, notes, pub_date: pubDate, platforms };
 }
 
-function check(tag) {
+/**
+ * Why a release for `tag` can't be built from these files (empty when it can):
+ * the version in Cargo.toml, Cargo.lock and package.json must be the tag's,
+ * and the updater public key must be set.
+ */
+export function versionProblems({ tag, cargoToml, cargoLock, packageJson, tauriConf }) {
   const version = versionFromTag(tag);
-  const root = resolve(fileURLToPath(import.meta.url), "../..");
-  const cargo = readFileSync(join(root, "Cargo.toml"), "utf8");
-  const cargoVersion = /\[workspace\.package\][^[]*?\nversion\s*=\s*"([^"]+)"/.exec(cargo)?.[1];
-  const npmVersion = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
-  const conf = JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"));
+  const cargoVersion = /\[workspace\.package\][^[]*?\nversion\s*=\s*"([^"]+)"/.exec(cargoToml)?.[1];
+  const lockVersion = /\nname = "connectaggregator"\nversion = "([^"]+)"/.exec(cargoLock)?.[1];
+  const npmVersion = JSON.parse(packageJson).version;
+  const pubkey = JSON.parse(tauriConf).plugins?.updater?.pubkey ?? "";
   const problems = [];
   if (cargoVersion !== version) problems.push(`Cargo.toml version is ${cargoVersion}, the tag says ${version}`);
   if (npmVersion !== version) problems.push(`package.json version is ${npmVersion}, the tag says ${version}`);
-  if (!conf.plugins?.updater?.pubkey?.trim()) {
-    problems.push("the updater public key (plugins.updater.pubkey in src-tauri/tauri.conf.json) is empty");
+  if (lockVersion !== version) {
+    problems.push(`Cargo.lock still says ${lockVersion} (run cargo check after changing the version and commit Cargo.lock)`);
   }
+  if (!pubkey.trim()) problems.push("the updater public key (plugins.updater.pubkey in src-tauri/tauri.conf.json) is empty");
+  return problems;
+}
+
+function check(tag) {
+  const root = resolve(fileURLToPath(import.meta.url), "../..");
+  const read = (f) => readFileSync(join(root, f), "utf8");
+  const problems = versionProblems({
+    tag,
+    cargoToml: read("Cargo.toml"),
+    cargoLock: read("Cargo.lock"),
+    packageJson: read("package.json"),
+    tauriConf: read("src-tauri/tauri.conf.json"),
+  });
   if (problems.length) throw new Error(problems.join("\n"));
-  console.log(`version ${version} ok`);
+  console.log(`version ${versionFromTag(tag)} ok`);
 }
 
 function manifest(dir, version, downloadBase, notesFile) {
-  const files = readdirSync(dir);
-  const assets = files
-    .filter((f) => f.endsWith(".app.tar.gz") || f.endsWith("-setup.exe") || f.endsWith(".msi"))
-    .map((name) => {
-      if (!files.includes(`${name}.sig`)) throw new Error(`${name} has no signature (${name}.sig)`);
-      return { name, signature: readFileSync(join(dir, `${name}.sig`), "utf8").trim() };
-    });
+  const root = resolve(fileURLToPath(import.meta.url), "../..");
+  const pubkey = JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8")).plugins?.updater?.pubkey ?? "";
+  const assets = readAssets(dir, pubkey);
   const notes = readFileSync(notesFile, "utf8").trim();
   const m = buildManifest({ version, notes, pubDate: new Date().toISOString(), downloadBase, assets });
   console.log(JSON.stringify(m, null, 2));
