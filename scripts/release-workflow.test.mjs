@@ -26,4 +26,15 @@ describe("release workflow", () => {
     expect(at("gh release create")).toBeLessThan(at("gh release upload"));
     expect(at("gh release upload")).toBeLessThan(at("--draft=false"));
   });
+
+  it("generates the third-party notices before building, ships them in the installers and the release", () => {
+    const build = yml.slice(yml.indexOf("\n  build:"), yml.indexOf("\n  publish:"));
+    expect(build).toContain("tool: cargo-about");
+    expect(build.indexOf("node scripts/third-party-notices.mjs src-tauri/THIRD-PARTY-NOTICES.txt")).toBeGreaterThan(-1);
+    expect(build.indexOf("third-party-notices.mjs")).toBeLessThan(build.indexOf("npm run tauri build"));
+    // Once in the release (from the macOS job), not twice.
+    expect(build.match(/^\s+src-tauri\/THIRD-PARTY-NOTICES\.txt$/gm)).toHaveLength(1);
+    const conf = JSON.parse(readFileSync(new URL("../src-tauri/tauri.release.conf.json", import.meta.url), "utf8"));
+    expect(conf.bundle.resources).toEqual({ "THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt", "../LICENSE": "LICENSE.txt" });
+  });
 });

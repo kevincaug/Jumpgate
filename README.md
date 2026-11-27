@@ -202,8 +202,8 @@ src              the UI (React + TypeScript)
 4. ~~Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`, CSV~~
 5. ~~SSH agent / Pageant, themes and fonts, session logging, split panes,
    folder transfers in SFTP~~
-6. Release: ~~releases and auto-update~~; next: code signing and
-   notarization, open-source licence
+6. Release: ~~releases and auto-update, MIT licence~~; next: code signing
+   and notarization
 7. Later: AI agent integration, letting an AI (your own LLM) do work through
    the app's terminal sessions, file panel and connection list. Ground rules
    so far: the AI never sees passwords or keys (it uses connections, not
@@ -213,6 +213,12 @@ src              the UI (React + TypeScript)
 
 ## License
 
-Not chosen yet (the project is private for now). The main dependencies
-(Tauri, russh, IronRDP, xterm.js, React) are MIT and/or Apache-2.0, so any
-common open-source licence remains possible.
+[MIT](LICENSE).
+
+The installers also contain `THIRD-PARTY-NOTICES.txt` with the licences of
+the libraries the app is built from (Rust crates and JavaScript packages:
+MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 and similar). Release builds
+generate it with `node scripts/third-party-notices.mjs <file>`, which needs
+[cargo-about](https://github.com/EmbarkStudios/cargo-about)
+(`cargo install cargo-about --features cli`); the accepted licences are
+listed in `about.toml`. Each release also has the file attached.
