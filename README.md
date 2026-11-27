@@ -165,6 +165,12 @@ src              the UI (React + TypeScript)
 5. ~~SSH agent / Pageant, themes and fonts, session logging, split panes,
    folder transfers in SFTP~~
 6. Release: code signing and notarization, auto-update, open-source licence
+7. Later: AI agent integration, letting an AI (your own LLM) do work through
+   the app's terminal sessions, file panel and connection list. Ground rules
+   so far: the AI never sees passwords or keys (it uses connections, not
+   their secrets), and by default it asks before anything that changes a
+   server. Still to decide: what work to hand it, and whether the AI lives
+   inside the app or the app is opened up to an AI used elsewhere
 
 ## License
 
