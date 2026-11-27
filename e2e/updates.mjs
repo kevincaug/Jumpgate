@@ -1,6 +1,7 @@
 // In-app updates against a local update server: no update for the same
 // version, a newer one is offered, a correctly signed update downloads and
-// verifies, a wrongly signed one is refused.
+// verifies, a wrongly signed one is refused; then the same through the UI
+// (Settings › Updates, the sidebar notice and the update dialog).
 //
 // e2e/run.sh starts the app with CONNECTAGGREGATOR_UPDATE_ENDPOINT pointing
 // at the server below and CONNECTAGGREGATOR_UPDATE_PUBKEY set to the public
@@ -55,6 +56,21 @@ await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
 const s = await session(app);
 const inv = (cmd, args = {}) =>
   s.exec(`return window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1]).then(r => JSON.stringify(r ?? null), e => 'ERR:' + e)`, [cmd, args]);
+const modalText = `return document.querySelector('.modal')?.textContent ?? ''`;
+const clickButton = (scope, text) =>
+  s.exec(`const b=[...document.querySelectorAll(arguments[0] + ' button')].find(b=>(b.textContent.trim()===arguments[1] || (b.firstChild?.textContent ?? '').trim()===arguments[1])); if(!b) throw new Error('no button '+arguments[1]); b.click()`, [scope, text]);
+const rowOf = (label) => `[...document.querySelectorAll('.sidebar .tree-row')].find(e=>e.querySelector('.label')?.textContent===${JSON.stringify(label)})`;
+const updateStatus = `return document.querySelector('.modal .update-status')?.textContent ?? ''`;
+/** Waits, trusting host keys on the way. */
+async function until(cond, label, timeout = 20000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await s.exec(cond).catch(() => false)) return;
+    if ((await s.exec(modalText)).includes("Unknown host")) await clickButton(".modal", "Trust and connect");
+    await sleep(200);
+  }
+  throw new Error("timed out waiting for " + label);
+}
 /** update_download with a progress channel; returns { result, progress }. */
 const download = () =>
   s.exec(`
@@ -69,6 +85,15 @@ const download = () =>
 
 try {
   await s.waitFor(`return document.querySelector('.sidebar-footer')`, "app");
+  // A key-based connection, to have an open session when updating.
+  const doc = JSON.parse(await inv("doc_load"));
+  doc.connections.push({
+    id: crypto.randomUUID(), name: "lab key", parentId: doc.folders[0].id, sort: 0, protocol: "ssh", host: "127.0.0.1", port: 2222,
+    username: null, credentialId: doc.credentials.find((c) => c.kind === "privateKey").id, gatewayId: null, notes: "", ssh: {}, rdp: {},
+  });
+  await inv("doc_save", { doc });
+  await s.exec("location.reload()");
+  await s.waitFor(`return document.querySelector('.sidebar-footer')`, "reload");
 
   // ------------------------------------------------------------ backend
   release("0.1.0", "/good.bin", goodSig);
@@ -92,6 +117,53 @@ try {
   const bad = await download();
   if (!bad.result.includes("signature doesn't match the publisher's key")) throw new Error("bad download: " + JSON.stringify(bad));
   step("an update signed with another key is refused");
+
+  // ------------------------------------------------------------ UI
+  const openUpdatesTab = async () => {
+    await s.exec(`document.querySelector('button[aria-label="Settings"]').click()`);
+    await s.exec(`[...document.querySelectorAll('.modal .subtabs button')].find(b=>b.textContent==='Updates').click()`);
+    await s.waitFor(`return !!document.querySelector('.modal .update-status')`, "Updates tab");
+  };
+  release("0.1.0", "/good.bin", goodSig);
+  await openUpdatesTab();
+  if (!(await s.exec(modalText)).includes("0.1.0")) throw new Error("current version not shown");
+  await clickButton(".modal", "Check now");
+  await s.waitFor(`return (${updateStatus.replace("return ", "")}) === 'You have the latest version.'`, "latest version text");
+  step("Settings › Updates shows the version, and Check now says it is the latest");
+
+  release("9.9.9", "/bad.bin", badSig);
+  await clickButton(".modal", "Check now");
+  await s.waitFor(`return (${updateStatus.replace("return ", "")}) === 'Version 9.9.9 is available.'`, "available text");
+  await clickButton(".modal-footer", "Done");
+  await s.waitFor(`return !!document.querySelector('button[aria-label="Update to version 9.9.9"]')`, "footer notice");
+  step("a newer version shows a notice at the bottom of the sidebar");
+
+  await s.exec(`if(!document.body.textContent.includes('lab key')) ${rowOf("Lab")}.click()`);
+  await s.exec(`(${rowOf("lab key")}).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
+  await until(`return !!document.querySelector('.tab-pane:not(.hidden) .status-dot.connected')`, "lab key connected");
+  await s.exec(`document.querySelector('button[aria-label="Update to version 9.9.9"]').click()`);
+  await s.waitFor(`return (document.querySelector('.modal')?.textContent ?? '').includes('Version 9.9.9 is available')`, "update dialog");
+  const dialog = await s.exec(modalText);
+  if (!(dialog.includes("you have 0.1.0") && dialog.includes("Faster tunnels") && dialog.includes("1 open session will close."))) {
+    throw new Error("dialog: " + dialog);
+  }
+  await s.shot(`${out}/u1-update-dialog.png`);
+  step("the dialog shows the notes and warns that the open session will close");
+
+  await clickButton(".modal-footer", "Install and restart");
+  await s.waitFor(`return (document.querySelector('.modal')?.textContent ?? '').includes("signature doesn't match the publisher's key")`, "signature error");
+  if (!(await s.exec(`return !!document.querySelector('.tab-pane:not(.hidden) .status-dot.connected')`))) throw new Error("the session closed");
+  await s.shot(`${out}/u2-bad-signature.png`);
+  await clickButton(".modal-footer", "Close");
+  step("a wrongly signed update is refused in the dialog; nothing restarts and the session stays open");
+
+  await openUpdatesTab();
+  await s.exec(`[...document.querySelectorAll('.modal label.check')].find(l=>l.textContent.includes('Check for updates automatically')).querySelector('input').click()`);
+  await clickButton(".modal-footer", "Done");
+  await sleep(300);
+  const saved = JSON.parse(await inv("settings_get"));
+  if (saved.updates?.autoCheck !== false) throw new Error("autoCheck not saved: " + JSON.stringify(saved.updates));
+  step("automatic checks can be turned off");
 } catch (e) {
   await s.shot(`${out}/u-failure.png`).catch(() => {});
   console.error("✗", e.message);

@@ -14,6 +14,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar, type TreeActions } from "./components/Sidebar";
 import { SnippetsDialog } from "./components/SnippetsDialog";
 import { TerminalTab, type SessionStatus } from "./components/TerminalTab";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { VaultDialog } from "./components/VaultDialog";
 import { api, errorText, type AppInfo } from "./lib/api";
 import { AppearanceContext } from "./lib/appearance";
@@ -35,6 +36,7 @@ import {
 import { adhocConnection, isAdhoc, type QuickTarget } from "./lib/quickConnect";
 import { allSchemes, DEFAULT_SETTINGS, normalizeSettings, pushRecent, type AppSettings } from "./lib/settings";
 import { applyThemeMode, cachedThemeMode, useEffectiveTheme } from "./lib/theme";
+import { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, type UpdateStatus } from "./lib/updates";
 import { credentialsUsedBy, deleteConnection, deleteFolder, effectiveColor, moveItem, upsert } from "./lib/tree";
 import {
   newConnection,
@@ -129,6 +131,8 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem("ca.sidebarWidth")) || 280);
   const [settings, setSettings] = useState<AppSettings>(() => ({ ...DEFAULT_SETTINGS, theme: cachedThemeMode() }));
   const theme = useEffectiveTheme(settings.theme);
+  const [update, setUpdate] = useState<UpdateStatus>({ state: "idle" });
+  const [showUpdate, setShowUpdate] = useState(false);
   const appearance = useMemo(() => ({ theme, terminal: settings.terminal }), [theme, settings.terminal]);
 
   const notify = useCallback((text: string, error = false) => {
@@ -200,6 +204,28 @@ export default function App() {
     },
     [notify],
   );
+
+  // ------------------------------------------------------------ updates
+  /** Asks the update server for a newer version. Failures only show in Settings › Updates. */
+  const checkForUpdates = useCallback(async () => {
+    setUpdate((u) => ({ ...u, state: "checking" }));
+    try {
+      const info = await api.updateCheck();
+      setUpdate(info ? { state: "available", info, checkedAt: Date.now() } : { state: "current", checkedAt: Date.now() });
+    } catch (e) {
+      setUpdate({ state: "error", error: errorText(e), checkedAt: Date.now() });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!settings.updates.autoCheck) return;
+    const first = setTimeout(() => void checkForUpdates(), FIRST_CHECK_DELAY_MS);
+    const daily = setInterval(() => void checkForUpdates(), CHECK_INTERVAL_MS);
+    return () => {
+      clearTimeout(first);
+      clearInterval(daily);
+    };
+  }, [settings.updates.autoCheck, checkForUpdates]);
 
   // ------------------------------------------------------------ tabs and panes
   const connOf = useCallback((p: Pane) => p.adhoc ?? doc.connections.find((c) => c.id === p.connectionId), [doc]);
@@ -584,6 +610,16 @@ export default function App() {
               <button className="small ghost" onClick={() => pushDialog({ kind: "import" })}>
                 Import
               </button>
+              {update.state === "available" && update.info && (
+                <button
+                  className="small update-notice"
+                  aria-label={`Update to version ${update.info.version}`}
+                  title="A new version is available"
+                  onClick={() => setShowUpdate(true)}
+                >
+                  Update {update.info.version}
+                </button>
+              )}
               <span className="spacer" />
               <button className="small ghost icon" title="Settings" aria-label="Settings" onClick={() => pushDialog({ kind: "settings" })}>
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -781,7 +817,16 @@ export default function App() {
           <SnippetsDialog snippets={snippets} onClose={popDialog} onSave={(list) => void updateDoc((d) => ({ ...d, snippets: list }))} />
         )}
         {dialog?.kind === "settings" && (
-          <SettingsDialog settings={settings} theme={theme} notify={notify} onChange={(next) => updateSettings(() => next)} onClose={popDialog} />
+          <SettingsDialog
+            settings={settings}
+            theme={theme}
+            notify={notify}
+            version={info?.version ?? ""}
+            update={update}
+            onCheckUpdates={() => void checkForUpdates()}
+            onChange={(next) => updateSettings(() => next)}
+            onClose={popDialog}
+          />
         )}
         {dialog?.kind === "import" && (
           <ImportDialog
@@ -836,6 +881,13 @@ export default function App() {
               setPrompts((p) => p.filter((x) => x.id !== prompt.id));
               void api.promptRespond(prompt.id, value);
             }}
+          />
+        )}
+        {showUpdate && update.info && (
+          <UpdateDialog
+            info={update.info}
+            openSessions={tabs.reduce((n, t) => n + t.panes.filter((p) => p.status === "connected" || p.status === "connecting").length, 0)}
+            onClose={() => setShowUpdate(false)}
           />
         )}
         {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}

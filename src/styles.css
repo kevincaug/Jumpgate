@@ -289,6 +289,11 @@ table.grid input, table.grid select { width: 100%; }
 .segmented button + button { border-left: 1px solid var(--border); }
 .segmented button.active { background: var(--accent); color: var(--accent-text); }
 .segmented svg { width: 15px; height: 15px; }
+.update-notice { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+.update-notes { white-space: pre-wrap; max-height: 240px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elev2); font-size: 13px; }
+.update-progress { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+.warn-text { color: var(--warn); }
+.update-status { align-self: center; }
 .agent-check { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .agent-check p { margin: 0; }
 .agent-keys { list-style: none; margin: 0; padding: 0; width: 100%; }

@@ -98,15 +98,49 @@ that way; otherwise the terminal gets the key as usual.
 
 ## Getting the app
 
-Every push builds installers with GitHub Actions. Open the latest run of the
-**Build** workflow and download the `ConnectAggregator-Windows` or
-`ConnectAggregator-macOS` artifact.
+Download the latest release from
+[ConnectAggregator-releases](https://github.com/kevincaug/ConnectAggregator-releases/releases/latest):
+`…_universal.dmg` for macOS (Apple Silicon and Intel), `…_x64-setup.exe` for
+Windows (or the `.msi`).
 
-The builds are not code-signed yet:
+The installers are not code-signed yet:
 
 - **Windows**: SmartScreen may warn. Choose *More info → Run anyway*.
 - **macOS**: the first time, right-click the app and choose *Open*, or run
   `xattr -cr /Applications/ConnectAggregator.app`.
+
+After that the app updates itself: it checks for a new version when it
+starts and once a day (Settings → Updates to turn that off or check now),
+shows a notice at the bottom of the sidebar, and installs only when you
+choose *Install and restart* (which closes open sessions). Every update is
+verified against the publisher's key built into the app; anything else is
+refused.
+
+Test builds of every push are also available from the latest run of the
+**Build** workflow (artifacts `ConnectAggregator-Windows` / `-macOS`).
+
+## Releasing
+
+1. Set the new version in `Cargo.toml` (`[workspace.package]`) and
+   `package.json` (and run `npm install` to update `package-lock.json`).
+2. Commit, then tag and push: `git tag -a v0.2.0 -m "What's new…"` and
+   `git push origin v0.2.0`. The tag message becomes the release notes
+   (with a plain tag, the commit titles since the last release are used).
+3. The **Release** workflow checks the version, builds macOS and Windows,
+   signs the update files, uploads everything to the releases repository as a
+   draft, writes `latest.json` and then publishes the release.
+
+One-time setup (already needed for the first release):
+
+- A public repository `ConnectAggregator-releases` with at least a README.
+- A fine-grained token with access to that repository only (Contents: read
+  and write), saved as the Actions secret `RELEASES_TOKEN` here.
+- The update key: `npx @tauri-apps/cli signer generate -w ConnectAggregator-updates.key`.
+  Save the key file's contents as the secret `TAURI_SIGNING_PRIVATE_KEY` and
+  its password as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; put the contents of
+  the `.pub` file into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+  Keep a backup of the key and password: without them, installed copies
+  can't be updated any more.
 
 ## Building from source
 
@@ -166,7 +200,8 @@ src              the UI (React + TypeScript)
 4. ~~Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`, CSV~~
 5. ~~SSH agent / Pageant, themes and fonts, session logging, split panes,
    folder transfers in SFTP~~
-6. Release: code signing and notarization, auto-update, open-source licence
+6. Release: ~~releases and auto-update~~; next: code signing and
+   notarization, open-source licence
 7. Later: AI agent integration, letting an AI (your own LLM) do work through
    the app's terminal sessions, file panel and connection list. Ground rules
    so far: the AI never sees passwords or keys (it uses connections, not

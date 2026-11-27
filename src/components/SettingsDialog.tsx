@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, errorText, type AgentKey } from "../lib/api";
 import { allSchemes, schemeById, type AppSettings, type CursorStyle, type TerminalSettings } from "../lib/settings";
+import type { UpdateStatus } from "../lib/updates";
 import type { Theme, ThemeMode } from "../lib/theme";
 import { importSchemes } from "../lib/schemeImport";
 import { BUILTIN_SCHEMES, type TermScheme } from "../lib/terminalSchemes";
@@ -17,9 +18,28 @@ interface Props {
   onChange: (s: AppSettings) => void;
   onClose: () => void;
   notify: (text: string, error?: boolean) => void;
+  /** The running app's version. */
+  version: string;
+  update: UpdateStatus;
+  onCheckUpdates: () => void;
 }
 
-type Section = "appearance" | "terminal" | "ssh";
+type Section = "appearance" | "terminal" | "ssh" | "updates";
+
+function updateText(u: UpdateStatus): string {
+  switch (u.state) {
+    case "checking":
+      return "Checking…";
+    case "current":
+      return "You have the latest version.";
+    case "available":
+      return `Version ${u.info?.version} is available.`;
+    case "error":
+      return u.error ?? "The check failed.";
+    default:
+      return "";
+  }
+}
 
 const isWindows = navigator.userAgent.includes("Windows");
 
@@ -138,7 +158,7 @@ function Segmented<T extends string>({
 }
 
 /** App preferences. Changes apply (and are saved) immediately. */
-export function SettingsDialog({ settings, theme, onChange, onClose, notify }: Props) {
+export function SettingsDialog({ settings, theme, onChange, onClose, notify, version, update, onCheckUpdates }: Props) {
   const [section, setSection] = useState<Section>("appearance");
   const [fonts, setFonts] = useState<string[] | null>(null);
   const [editing, setEditing] = useState<{ mode: Mode; scheme: TermScheme; isNew: boolean } | null>(null);
@@ -276,6 +296,7 @@ export function SettingsDialog({ settings, theme, onChange, onClose, notify }: P
             ["appearance", "Appearance"],
             ["terminal", "Terminal"],
             ["ssh", "SSH"],
+            ["updates", "Updates"],
           ] as [Section, string][]
         ).map(([id, label]) => (
           <button key={id} className={section === id ? "active" : ""} onClick={() => setSection(id)}>
@@ -429,6 +450,36 @@ export function SettingsDialog({ settings, theme, onChange, onClose, notify }: P
           </span>
           <span />
           <AgentCheck path={settings.ssh.agentPath} />
+        </div>
+      )}
+
+      {section === "updates" && (
+        <div className="form">
+          <label>Version</label>
+          <span className="update-version">{version}</span>
+          <span />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={settings.updates.autoCheck}
+              onChange={(e) => onChange({ ...settings, updates: { ...settings.updates, autoCheck: e.target.checked } })}
+            />
+            Check for updates automatically
+          </label>
+          <span />
+          <span className="hint">
+            When the app starts and once a day. A new version shows at the bottom of the sidebar; nothing is installed
+            until you choose Install.
+          </span>
+          <span />
+          <div className="row">
+            <button onClick={onCheckUpdates} disabled={update.state === "checking"} style={{ flex: "none" }}>
+              Check now
+            </button>
+            <span className={"update-status" + (update.state === "error" ? " error-text" : " hint")} role="status">
+              {updateText(update)}
+            </span>
+          </div>
         </div>
       )}
     </Modal>

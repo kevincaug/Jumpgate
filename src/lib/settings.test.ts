@@ -7,6 +7,12 @@ describe("settings", () => {
     expect(normalizeSettings({ theme: "purple", terminal: "nope" })).toEqual(DEFAULT_SETTINGS);
   });
 
+  it("checks for updates automatically unless turned off", () => {
+    expect(normalizeSettings({}).updates.autoCheck).toBe(true);
+    expect(normalizeSettings({ updates: { autoCheck: false } }).updates.autoCheck).toBe(false);
+    expect(normalizeSettings({ updates: { autoCheck: "no" } }).updates.autoCheck).toBe(true);
+  });
+
   it("keeps the SSH agent path", () => {
     expect(normalizeSettings({ ssh: { agentPath: " ~/.1password/agent.sock " } }).ssh.agentPath).toBe("~/.1password/agent.sock");
     expect(normalizeSettings({ ssh: { agentPath: 42 } }).ssh.agentPath).toBe("");

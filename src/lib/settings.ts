@@ -25,10 +25,16 @@ export interface SshPrefs {
   agentPath: string;
 }
 
+export interface UpdatePrefs {
+  /** Check for a newer version at start and daily. */
+  autoCheck: boolean;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   terminal: TerminalSettings;
   ssh: SshPrefs;
+  updates: UpdatePrefs;
   /** Recently opened connection ids, newest first. */
   recent: string[];
 }
@@ -53,6 +59,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: "system",
   terminal: DEFAULT_TERMINAL,
   ssh: { agentPath: "" },
+  updates: { autoCheck: true },
   recent: [],
 };
 
@@ -78,6 +85,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const t = (r.terminal && typeof r.terminal === "object" ? r.terminal : {}) as Record<string, unknown>;
   const ssh = (r.ssh && typeof r.ssh === "object" ? r.ssh : {}) as Record<string, unknown>;
+  const updates = (r.updates && typeof r.updates === "object" ? r.updates : {}) as Record<string, unknown>;
   const customSchemes = (Array.isArray(t.customSchemes) ? t.customSchemes : [])
     .map(normalizeScheme)
     .filter((s): s is TermScheme => s !== null && !BUILTIN_SCHEMES.some((b) => b.id === s.id));
@@ -97,6 +105,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
       logDir: typeof t.logDir === "string" && t.logDir.trim() ? t.logDir.trim() : null,
     },
     ssh: { agentPath: typeof ssh.agentPath === "string" ? ssh.agentPath.trim() : "" },
+    updates: { autoCheck: typeof updates.autoCheck === "boolean" ? updates.autoCheck : true },
     recent: (Array.isArray(r.recent) ? r.recent : [])
       .filter((x): x is string => typeof x === "string")
       .filter((x, i, a) => a.indexOf(x) === i)
