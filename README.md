@@ -128,10 +128,16 @@ Test builds of every push are also available from the latest run of the
 2. Commit, then tag and push: `git tag -a v0.2.0 -m "What's new…"` and
    `git push origin v0.2.0`. The tag message becomes the release notes
    (with a plain tag, the commit titles since the last release are used).
-3. The **Release** workflow checks the version, builds macOS and Windows,
-   signs the update files for that version, checks every signature against
-   the app's public key, uploads everything to the releases repository as a
+3. The **Release** workflow checks the version, builds macOS and Windows
+   (code-signing the Windows files once that is set up, see below), signs
+   the update files for that version, checks every signature against the
+   app's public key, uploads everything to the releases repository as a
    draft with `latest.json` and then publishes the release.
+
+To try a release build without publishing anything, run the workflow by
+hand: **Actions › Release › Run workflow**. It builds and signs the version
+in the files; the installers are the run's artifacts. It needs the one-time
+setup below, as a release does.
 
 One-time setup (already needed for the first release):
 
@@ -144,6 +150,46 @@ One-time setup (already needed for the first release):
   the `.pub` file into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
   Keep a backup of the key and password: without them, installed copies
   can't be updated any more.
+
+### Windows code signing
+
+Until this is set up, the Windows files are built unsigned and the run shows
+a warning. Once it is, the release build signs the app, both installers and
+the installer's parts with
+[Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)
+(about US$10 a month; individuals must be in the US or Canada), and checks
+that every file has a valid, timestamped signature.
+
+1. An Azure subscription that isn't free or a trial, on a billing account of
+   type *Individual*. The identity check uses its legal name and address, so
+   check those first.
+2. In the Azure portal: **Subscriptions › (yours) › Resource providers**,
+   register `Microsoft.CodeSigning`. Then create an **Artifact Signing
+   account** (Basic). Its *Account URI*, such as
+   `https://eus.codesigning.azure.net`, is the endpoint for its region.
+3. On the account, **Access control (IAM)**: give yourself the role
+   *Artifact Signing Identity Verifier*. Then **Identity validations › New ›
+   Public › Individual** and complete the ID check (it can take a few days).
+4. **Certificate profiles › Create › Public Trust**, with that identity.
+5. In Microsoft Entra ID, **App registrations › New registration** (for
+   example "ConnectAggregator signing"). Note its *Application (client) ID*
+   and *Directory (tenant) ID*, and under **Certificates & secrets** create
+   a client secret. Note when it expires: signing stops until it is replaced.
+6. On the Artifact Signing account, **Access control (IAM) › Add role
+   assignment**: *Artifact Signing Certificate Profile Signer* for that app
+   registration.
+7. Here, **Settings › Secrets and variables › Actions**: the secrets
+   `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`, and the
+   variables `AZURE_SIGNING_ENDPOINT` (the Account URI),
+   `AZURE_ARTIFACT_SIGNING_ACCOUNT` (the account's name) and
+   `AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE` (the profile's name).
+8. Check it with **Run workflow** (above). The Windows job lists each file's
+   signature; in the `release-Windows` artifact, a file's *Properties ›
+   Digital Signatures* shows it too.
+
+The signing client is Microsoft's (NuGet `Microsoft.ArtifactSigning.Client`),
+pinned to a version and checksum in `release.yml`. A new publisher can still
+get SmartScreen warnings for a while; they fade as the app gets downloaded.
 
 ## Building from source
 
@@ -203,8 +249,8 @@ src              the UI (React + TypeScript)
 4. ~~Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`, CSV~~
 5. ~~SSH agent / Pageant, themes and fonts, session logging, split panes,
    folder transfers in SFTP~~
-6. Release: ~~releases and auto-update, MIT licence~~; next: code signing
-   and notarization
+6. Release: ~~releases and auto-update, MIT licence, Windows code signing
+   in the release workflow~~; next: macOS signing and notarization
 7. Later: AI agent integration, letting an AI (your own LLM) do work through
    the app's terminal sessions, file panel and connection list. Ground rules
    so far: the AI never sees passwords or keys (it uses connections, not
