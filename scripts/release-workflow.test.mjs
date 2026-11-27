@@ -42,7 +42,7 @@ describe("release workflow", () => {
     const build = yml.slice(yml.indexOf("\n  build:"), yml.indexOf("\n  publish:"));
     const step = build.slice(build.indexOf("- name: Bind the update signatures to the version"));
     expect(build.indexOf("npm run tauri build")).toBeLessThan(build.indexOf("- name: Bind the update signatures to the version"));
-    expect(step).toContain('tauri signer sign --app-version "${GITHUB_REF_NAME#v}"');
+    expect(step).toContain('tauri signer sign --app-version "$VERSION"');
     expect(step).toContain("TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}");
   });
 
@@ -54,5 +54,38 @@ describe("release workflow", () => {
     for (const st of steps) {
       expect(st.includes("GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}"), st.split("\n")[0]).toBe(publishing.includes(st));
     }
+  });
+
+  it("signs the Windows app and installers with Artifact Signing once it is set up, and checks the result", () => {
+    const build = yml.slice(yml.indexOf("\n  build:"), yml.indexOf("\n  publish:"));
+    const at = (text) => {
+      const i = build.indexOf(text);
+      expect(i, `build job has ${text}`).toBeGreaterThan(-1);
+      return i;
+    };
+    // Unsigned with a warning until it is set up, an error when half set up.
+    expect(at("node scripts/windows-signing.mjs check")).toBeLessThan(at("npm run tauri build"));
+    expect(build).toContain("vars.AZURE_ARTIFACT_SIGNING_ACCOUNT");
+    // Microsoft's signing client from NuGet, only if it is the expected file.
+    expect(build).toMatch(/api\.nuget\.org\/v3-flatcontainer\/microsoft\.artifactsigning\.client\//);
+    expect(build).toMatch(/CLIENT_SHA256: [0-9a-f]{64}\n/);
+    expect(at("Get-FileHash")).toBeLessThan(at("Expand-Archive"));
+    expect(at("node scripts/windows-signing.mjs config")).toBeLessThan(at("npm run tauri build"));
+    expect(build).toContain('${WINDOWS_SIGN_CONFIG:+--config "$WINDOWS_SIGN_CONFIG"}');
+    // The Azure login reaches the Windows build only.
+    const step = build.slice(at("- name: Build installers"), at("- name: Check the Windows signatures"));
+    for (const secret of ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET"]) {
+      expect(step).toContain(`${secret}: \${{ matrix.name == 'Windows' && secrets.${secret} || '' }}`);
+    }
+    // Code signing happens in the build; the update signatures come after it.
+    expect(at("npm run tauri build")).toBeLessThan(at("Get-AuthenticodeSignature"));
+    expect(at("Get-AuthenticodeSignature")).toBeLessThan(at("- name: Bind the update signatures to the version"));
+  });
+
+  it("can be run by hand to build (and sign) without publishing", () => {
+    expect(yml).toMatch(/\non:\n  push:\n    tags: \["v\*\.\*\.\*"\]\n  workflow_dispatch:/);
+    expect(publish.slice(0, publish.indexOf("steps:"))).toContain("if: github.event_name == 'push'");
+    // A run by hand checks the version in the files instead of a tag's.
+    expect(yml).toContain('echo "VERSION=');
   });
 });

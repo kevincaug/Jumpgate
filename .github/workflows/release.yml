@@ -4,10 +4,15 @@ name: Release
 # updater key and publishes them, with latest.json for the in-app updater,
 # to the public releases repository. The release stays a draft until every
 # file is uploaded, so installed apps never see a half-finished release.
+#
+# Run by hand (Actions › Release › Run workflow), it builds and signs the
+# version in the files without publishing anything: the installers are the
+# run's artifacts.
 
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,16 +28,27 @@ jobs:
   check:
     name: Check version and key
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.VERSION }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node scripts/release-manifest.mjs check "$GITHUB_REF_NAME"
+      # A tag releases its own version; a run by hand builds the one in the files.
+      - id: version
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tag="$GITHUB_REF_NAME"
+          else tag="v$(node -p 'require("./package.json").version')"; fi
+          node scripts/release-manifest.mjs check "$tag"
+          echo "VERSION=${tag#v}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build (${{ matrix.name }})
     needs: check
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     strategy:
       fail-fast: true
       matrix:
@@ -75,13 +91,80 @@ jobs:
       # The licences of every bundled library, shipped in the installers.
       - name: Third-party licence notices
         run: node scripts/third-party-notices.mjs src-tauri/THIRD-PARTY-NOTICES.txt
+      # Windows code signing with Azure Artifact Signing (README › Releasing).
+      # Until it is set up the Windows files are built unsigned, with a
+      # warning; partly set up, the run stops and says what is missing.
+      - name: Windows code signing settings
+        id: winsign
+        if: matrix.name == 'Windows'
+        shell: bash
+        run: node scripts/windows-signing.mjs check
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      # The signing client runs on .NET 10.
+      - uses: actions/setup-dotnet@v4
+        if: steps.winsign.outputs.enabled == 'true'
+        with:
+          dotnet-version: 10.0.x
+      - name: Windows code signing tools
+        if: steps.winsign.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Microsoft's Artifact Signing client for signtool, used only if it
+          # is exactly the package checked when this was written.
+          $dir = Join-Path $env:RUNNER_TEMP artifact-signing
+          $zip = "$dir.zip"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/$env:CLIENT_VERSION/microsoft.artifactsigning.client.$env:CLIENT_VERSION.nupkg" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:CLIENT_SHA256) { throw "Artifact Signing client $env:CLIENT_VERSION has SHA-256 $hash, expected $env:CLIENT_SHA256" }
+          Expand-Archive $zip $dir
+          # The newest signtool of the installed Windows SDKs.
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          if (-not $signtool) { throw 'signtool.exe not found in the Windows SDK' }
+          $conf = node scripts/windows-signing.mjs config $dir $signtool.FullName (Join-Path $dir bin\x64\Azure.CodeSigning.Dlib.dll)
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "WINDOWS_SIGN_CONFIG=$conf" | Out-File -FilePath $env:GITHUB_ENV -Append
+        env:
+          CLIENT_VERSION: 1.0.151
+          CLIENT_SHA256: 35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE }}
       - name: Build installers and signed update files
         # bash on Windows too: PowerShell's npm wrapper may not pass on `--`.
         shell: bash
-        run: npm run tauri build -- ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
+        run: >-
+          npm run tauri build -- ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
+          ${WINDOWS_SIGN_CONFIG:+--config "$WINDOWS_SIGN_CONFIG"}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # The Artifact Signing client logs in with these when signing.
+          AZURE_TENANT_ID: ${{ matrix.name == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ matrix.name == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ matrix.name == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
+      # Every Windows file must carry a valid, timestamped signature before
+      # the update signatures are made for it.
+      - name: Check the Windows signatures
+        if: steps.winsign.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-Item target\release\connectaggregator.exe, target\release\bundle\nsis\*-setup.exe, target\release\bundle\msi\*.msi)
+          if ($files.Count -ne 3) { throw "expected the app, one setup .exe and one .msi, found: $($files.Name -join ', ')" }
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            '{0}: {1}, {2}, timestamped by {3}' -f $f.Name, $sig.Status, $sig.SignerCertificate.Subject, $sig.TimeStamperCertificate.Subject
+            if ($sig.Status -ne 'Valid') { throw "$($f.Name) is not validly signed: $($sig.StatusMessage)" }
+            if (-not $sig.TimeStamperCertificate) { throw "$($f.Name) has no timestamp" }
+          }
       # The app only accepts an update whose signature names its version
       # (requireSignedVersion), so a tampered latest.json can't offer an older
       # release under a newer number. Re-signing makes that independent of
@@ -93,7 +176,7 @@ jobs:
           shopt -s nullglob
           for f in target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz \
                    target/release/bundle/nsis/*-setup.exe target/release/bundle/msi/*.msi; do
-            npx tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$f"
+            npx tauri signer sign --app-version "$VERSION" "$f"
           done
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -107,6 +190,8 @@ jobs:
   publish:
     name: Publish
     needs: build
+    # Only for a tag; a run by hand stops after building.
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ github.ref_name }}
