@@ -2,6 +2,9 @@ name: Build
 
 on:
   push:
+    # Version tags are built by release.yml.
+    branches: ["**"]
+    tags-ignore: ["v*"]
   pull_request:
   workflow_dispatch:
 
