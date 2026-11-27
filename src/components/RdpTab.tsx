@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "../lib/api";
+import { orderedSender } from "../lib/orderedSend";
 import { isAdhoc } from "../lib/quickConnect";
 import { scancodeFor } from "../lib/scancodes";
 import type { Connection } from "../lib/types";
@@ -36,6 +37,11 @@ type InputEvent =
   | { t: "releaseAll" }
   | { t: "resize"; width: number; height: number }
   | { t: "clipboard"; text: string };
+
+/** Each frame's inputs, sent so that they arrive in order (key downs before their ups). */
+const rdpInput = orderedSender<InputEvent[]>((sessionId, batches) =>
+  invoke("rdp_input", { sessionId, events: batches.flat() }),
+);
 
 const MSG_FRAME = 1;
 const MSG_POINTER = 2;
@@ -85,7 +91,7 @@ export function RdpTab({ sessionId, connection, active, onStatus, onReconnect, n
         requestAnimationFrame(() => {
           flushScheduled.current = false;
           const events = queue.current.splice(0);
-          if (events.length) void invoke("rdp_input", { sessionId, events }).catch(() => {});
+          if (events.length) rdpInput(sessionId, events);
         });
       }
     },

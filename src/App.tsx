@@ -364,7 +364,7 @@ export default function App() {
     (tab: Tab, text: string, from?: string) => {
       const targets = tab.broadcast ? tab.panes : tab.panes.filter((p) => p.sessionId === (from ?? tab.activePane));
       for (const p of targets) {
-        if (p.status === "connected" && connOf(p)?.protocol === "ssh") void api.sshInput(p.sessionId, text).catch(() => {});
+        if (p.status === "connected" && connOf(p)?.protocol === "ssh") api.sshInput(p.sessionId, text);
       }
     },
     [connOf],

@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { orderedSender } from "./orderedSend";
 import type {
   Connection,
   DirEntry,
@@ -103,7 +104,8 @@ export const api = {
   sessionLogStart: (sessionId: string, path: string, header: string) =>
     invoke<void>("session_log_start", { sessionId, path, header }),
   sessionLogStop: (sessionId: string) => invoke<void>("session_log_stop", { sessionId }),
-  sshInput: (sessionId: string, data: string) => invoke<void>("ssh_input", { sessionId, data }),
+  /** Sends terminal input; it reaches the session in the order it was sent. */
+  sshInput: orderedSender<string>((sessionId, parts) => invoke<void>("ssh_input", { sessionId, data: parts.join("") })),
   sshResize: (sessionId: string, cols: number, rows: number) => invoke<void>("ssh_resize", { sessionId, cols, rows }),
   sessionClose: (sessionId: string) => invoke<void>("session_close", { sessionId }),
   /** Keys offered by the SSH agent at `path` (empty: the system's agent). */
