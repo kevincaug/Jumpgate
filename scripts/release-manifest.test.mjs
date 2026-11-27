@@ -9,6 +9,8 @@ const FILE = fixture("update.bin");
 const SIG = fixture("update.bin.sig").toString();
 const PUB = fixture("test.key.pub").toString();
 const OTHER_PUB = fixture("other.key.pub").toString();
+/** update.bin signed with --app-version 0.2.0. */
+const SIG_0_2_0 = fixture("update-0.2.0.bin.sig").toString();
 
 const BASE = "https://github.com/kevincaug/ConnectAggregator-releases/releases/download/v0.2.0";
 const MAC = { name: "ConnectAggregator_0.2.0_universal.app.tar.gz", signature: "MAC" };
@@ -102,5 +104,19 @@ describe("release manifest", () => {
     const all = versionProblems({ tag: "v0.3.0", ...files("0.2.0", "0.2.0", "") });
     expect(all).toHaveLength(4);
     expect(all.join("\n")).toMatch(/Cargo\.toml version is 0\.2\.0[\s\S]*package\.json[\s\S]*Cargo\.lock[\s\S]*public key/);
+  });
+
+  it("requires the signature to be made for the release's version", () => {
+    expect(() => verifySignature(FILE, SIG_0_2_0, PUB, "0.2.0")).not.toThrow();
+    expect(() => verifySignature(FILE, SIG_0_2_0, PUB, "0.3.0")).toThrow(/signed for version 0\.2\.0, not 0\.3\.0/);
+    // A signature without a version would be refused by the app (requireSignedVersion).
+    expect(() => verifySignature(FILE, SIG, PUB, "0.2.0")).toThrow(/not bound to a version/);
+  });
+
+  it("refuses a signature whose trusted comment was altered", () => {
+    const lines = Buffer.from(SIG_0_2_0, "base64").toString("utf8").split("\n");
+    lines[2] = lines[2].replace("version:0.2.0", "version:0.3.0");
+    const forged = Buffer.from(lines.join("\n")).toString("base64");
+    expect(() => verifySignature(FILE, forged, PUB, "0.3.0")).toThrow(/trusted comment/);
   });
 });

@@ -1,0 +1,8 @@
+# Licences accepted in the app's dependencies, for scripts/third-party-notices.mjs (cargo-about).
+# The targets are the platforms the app is released for.
+accepted = [
+  "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "BSD-1-Clause",
+  "ISC", "Zlib", "0BSD", "Unlicense", "CC0-1.0", "BSL-1.0", "MPL-2.0", "Unicode-3.0", "CDLA-Permissive-2.0",
+]
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"]
+workarounds = ["ring"]

@@ -113,8 +113,8 @@ After that the app updates itself: it checks for a new version when it
 starts and once a day (Settings → Updates to turn that off or check now),
 shows a notice at the bottom of the sidebar, and installs only when you
 choose *Install and restart* (which closes open sessions). Every update is
-verified against the publisher's key built into the app; anything else is
-refused.
+verified against the publisher's key built into the app and must be signed
+for the version it claims to be; anything else is refused.
 
 Test builds of every push are also available from the latest run of the
 **Build** workflow (artifacts `ConnectAggregator-Windows` / `-macOS`).
@@ -129,8 +129,9 @@ Test builds of every push are also available from the latest run of the
    `git push origin v0.2.0`. The tag message becomes the release notes
    (with a plain tag, the commit titles since the last release are used).
 3. The **Release** workflow checks the version, builds macOS and Windows,
-   signs the update files, uploads everything to the releases repository as a
-   draft, writes `latest.json` and then publishes the release.
+   signs the update files for that version, checks every signature against
+   the app's public key, uploads everything to the releases repository as a
+   draft with `latest.json` and then publishes the release.
 
 One-time setup (already needed for the first release):
 
@@ -202,8 +203,8 @@ src              the UI (React + TypeScript)
 4. ~~Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`, CSV~~
 5. ~~SSH agent / Pageant, themes and fonts, session logging, split panes,
    folder transfers in SFTP~~
-6. Release: ~~releases and auto-update~~; next: code signing and
-   notarization, open-source licence
+6. Release: ~~releases and auto-update, MIT licence~~; next: code signing
+   and notarization
 7. Later: AI agent integration, letting an AI (your own LLM) do work through
    the app's terminal sessions, file panel and connection list. Ground rules
    so far: the AI never sees passwords or keys (it uses connections, not
@@ -211,8 +212,19 @@ src              the UI (React + TypeScript)
    server. Still to decide: what work to hand it, and whether the AI lives
    inside the app or the app is opened up to an AI used elsewhere
 
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building and testing, and
+[SECURITY.md](SECURITY.md) for reporting vulnerabilities privately.
+
 ## License
 
-Not chosen yet (the project is private for now). The main dependencies
-(Tauri, russh, IronRDP, xterm.js, React) are MIT and/or Apache-2.0, so any
-common open-source licence remains possible.
+[MIT](LICENSE).
+
+The installers also contain `THIRD-PARTY-NOTICES.txt` with the licences of
+the libraries the app is built from (Rust crates and JavaScript packages:
+MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 and similar). Release builds
+generate it with `node scripts/third-party-notices.mjs <file>`, which needs
+[cargo-about](https://github.com/EmbarkStudios/cargo-about)
+(`cargo install cargo-about --features cli`); the accepted licences are
+listed in `about.toml`. Each release also has the file attached.

@@ -27,6 +27,8 @@
     "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "SSH and RDP connection manager",
+    "copyright": "Copyright (c) 2026 kevincaug",
+    "license": "MIT",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -41,6 +43,7 @@
       "endpoints": [
         "https://github.com/kevincaug/ConnectAggregator-releases/releases/latest/download/latest.json"
       ],
+      "requireSignedVersion": true,
       "windows": {
         "installMode": "passive"
       }

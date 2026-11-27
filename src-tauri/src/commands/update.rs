@@ -19,6 +19,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 const SIGNATURE_MISMATCH: &str = "The update's signature doesn't match the publisher's key, so it was not installed.";
+/// `requireSignedVersion`: the signature must name the version on offer, so a
+/// tampered update list can't pass off an older release as a newer one.
+const VERSION_MISMATCH: &str =
+    "The update was signed for a different version than the one on offer, so it was not installed.";
 
 /// A newer version on offer.
 #[derive(Serialize)]
@@ -91,6 +95,9 @@ fn describe(e: tauri_plugin_updater::Error) -> anyhow::Error {
     match e {
         tauri_plugin_updater::Error::Minisign(_) | tauri_plugin_updater::Error::SignatureUtf8(_) => {
             anyhow::anyhow!(SIGNATURE_MISMATCH)
+        }
+        tauri_plugin_updater::Error::MissingSignedVersion | tauri_plugin_updater::Error::SignedVersionMismatch { .. } => {
+            anyhow::anyhow!(VERSION_MISMATCH)
         }
         other => other.into(),
     }

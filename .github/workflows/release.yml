@@ -42,6 +42,7 @@ jobs:
             args: --target universal-apple-darwin
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             files: |
+              src-tauri/THIRD-PARTY-NOTICES.txt
               target/universal-apple-darwin/release/bundle/dmg/*.dmg
               target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
               target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
@@ -68,10 +69,32 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      # The licences of every bundled library, shipped in the installers.
+      - name: Third-party licence notices
+        run: node scripts/third-party-notices.mjs src-tauri/THIRD-PARTY-NOTICES.txt
       - name: Build installers and signed update files
         # bash on Windows too: PowerShell's npm wrapper may not pass on `--`.
         shell: bash
         run: npm run tauri build -- ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # The app only accepts an update whose signature names its version
+      # (requireSignedVersion), so a tampered latest.json can't offer an older
+      # release under a newer number. Re-signing makes that independent of
+      # what the bundler records.
+      - name: Bind the update signatures to the version
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for f in target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz \
+                   target/release/bundle/nsis/*-setup.exe target/release/bundle/msi/*.msi; do
+            npx tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$f"
+          done
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -86,8 +109,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     env:
-      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
       TAG: ${{ github.ref_name }}
+    # The releases token is given only to the steps that run `gh release`.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -127,6 +150,8 @@ jobs:
             "https://github.com/$RELEASES_REPO/releases/download/$TAG" notes.md > latest.json
           cat latest.json
       - name: Create the draft release and upload the files
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
@@ -140,4 +165,6 @@ jobs:
                  --title "ConnectAggregator $VERSION" --notes-file notes.md
           gh release upload "$TAG" release/* latest.json --repo "$RELEASES_REPO" --clobber
       - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: gh release edit "$TAG" --repo "$RELEASES_REPO" --draft=false --latest
