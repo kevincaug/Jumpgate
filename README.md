@@ -1,4 +1,4 @@
-# ConnectAggregator
+# Jumpgate
 
 A cross-platform (Windows and macOS) connection manager for SSH and Remote
 Desktop, in the spirit of Royal TS: keep all your servers in one searchable
@@ -99,7 +99,7 @@ that way; otherwise the terminal gets the key as usual.
 ## Getting the app
 
 Download the latest release from
-[ConnectAggregator-releases](https://github.com/kevincaug/ConnectAggregator-releases/releases/latest):
+[Jumpgate-releases](https://github.com/kevincaug/Jumpgate-releases/releases/latest):
 `…_universal.dmg` for macOS (Apple Silicon and Intel), `…_x64-setup.exe` for
 Windows (or the `.msi`).
 
@@ -107,7 +107,7 @@ The installers are not code-signed yet:
 
 - **Windows**: SmartScreen may warn. Choose *More info → Run anyway*.
 - **macOS**: the first time, right-click the app and choose *Open*, or run
-  `xattr -cr /Applications/ConnectAggregator.app`.
+  `xattr -cr /Applications/Jumpgate.app`.
 
 After that the app updates itself: it checks for a new version when it
 starts and once a day (Settings → Updates to turn that off or check now),
@@ -117,7 +117,7 @@ verified against the publisher's key built into the app and must be signed
 for the version it claims to be; anything else is refused.
 
 Test builds of every push are also available from the latest run of the
-**Build** workflow (artifacts `ConnectAggregator-Windows` / `-macOS`).
+**Build** workflow (artifacts `Jumpgate-Windows` / `-macOS`).
 
 ## Releasing
 
@@ -141,10 +141,10 @@ setup below, as a release does.
 
 One-time setup (already needed for the first release):
 
-- A public repository `ConnectAggregator-releases` with at least a README.
+- A public repository `Jumpgate-releases` with at least a README.
 - A fine-grained token with access to that repository only (Contents: read
   and write), saved as the Actions secret `RELEASES_TOKEN` here.
-- The update key: `npx @tauri-apps/cli signer generate -w ConnectAggregator-updates.key`.
+- The update key: `npx @tauri-apps/cli signer generate -w Jumpgate-updates.key`.
   Save the key file's contents as the secret `TAURI_SIGNING_PRIVATE_KEY` and
   its password as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; put the contents of
   the `.pub` file into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
@@ -172,7 +172,7 @@ that every file has a valid, timestamped signature.
    Public › Individual** and complete the ID check (it can take a few days).
 4. **Certificate profiles › Create › Public Trust**, with that identity.
 5. In Microsoft Entra ID, **App registrations › New registration** (for
-   example "ConnectAggregator signing"). Note its *Application (client) ID*
+   example "Jumpgate signing"). Note its *Application (client) ID*
    and *Directory (tenant) ID*, and under **Certificates & secrets** create
    a client secret. Note when it expires: signing stops until it is replaced.
 6. On the Artifact Signing account, **Access control (IAM) › Add role
@@ -213,9 +213,10 @@ cargo test --workspace   # Rust unit tests
 ```
 
 The SSH and RDP layers also have live tests against real servers
-(`crates/ca-ssh/tests/live.rs` against OpenSSH, `crates/ca-rdp/tests/live.rs`
-against xrdp); they are skipped unless the `CA_SSH_TEST_*` / `CA_RDP_TEST_*`
-variables described at the top of those files are set.
+(`crates/jumpgate-ssh/tests/live.rs` against OpenSSH,
+`crates/jumpgate-rdp/tests/live.rs` against xrdp); they are skipped unless
+the `JUMPGATE_SSH_TEST_*` / `JUMPGATE_RDP_TEST_*` variables described at the
+top of those files are set.
 
 ## Where your data lives
 
@@ -226,19 +227,19 @@ variables described at the top of those files are set.
 | `known_hosts` | SSH host keys you have accepted. |
 | `rdp_certificates.json` | Remote Desktop server certificates you have accepted. |
 
-The folder is `%APPDATA%\com.connectaggregator.app` on Windows and
-`~/Library/Application Support/com.connectaggregator.app` on macOS. Set
-`CONNECTAGGREGATOR_DATA_DIR` to use another folder (for example a portable
-install on a USB drive).
+The folder is `%APPDATA%\io.github.kevincaug.jumpgate` on Windows and
+`~/Library/Application Support/io.github.kevincaug.jumpgate` on macOS. Set
+`JUMPGATE_DATA_DIR` to use another folder (for example a portable install on
+a USB drive).
 
 ## Project layout
 
 ```
-crates/ca-core   data model, document store, encrypted vault, importers
-crates/ca-ssh    SSH client: auth, host keys, jump hosts, shells, SFTP, tunnels
-crates/ca-rdp    RDP client engine: connect, certificates, framebuffer, input
-src-tauri        the desktop app: Tauri commands and session management
-src              the UI (React + TypeScript)
+crates/jumpgate-core   data model, document store, encrypted vault, importers
+crates/jumpgate-ssh    SSH client: auth, host keys, jump hosts, shells, SFTP, tunnels
+crates/jumpgate-rdp    RDP client engine: connect, certificates, framebuffer, input
+src-tauri              the desktop app: Tauri commands and session management
+src                    the UI (React + TypeScript)
 ```
 
 ## Roadmap

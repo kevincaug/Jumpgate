@@ -27,7 +27,7 @@ const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 /**
  * Whether a name from the server can be one file name on this computer
  * without meaning anything else (same rules as `safe_local_name` in
- * crates/ca-ssh/src/sftp.rs). On Windows a Linux file name may contain
+ * crates/jumpgate-ssh/src/sftp.rs). On Windows a Linux file name may contain
  * `\` or `:`, or be a device name like `CON`.
  */
 export function safeLocalName(name: string, windows: boolean): boolean {

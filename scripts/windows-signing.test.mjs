@@ -8,7 +8,7 @@ import { metadata, signingSettings, tauriConfig } from "./windows-signing.mjs";
 
 const ALL = {
   AZURE_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net",
-  AZURE_ARTIFACT_SIGNING_ACCOUNT: "connectaggregator",
+  AZURE_ARTIFACT_SIGNING_ACCOUNT: "jumpgate",
   AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE: "public",
   AZURE_TENANT_ID: "tenant",
   AZURE_CLIENT_ID: "client",
@@ -33,10 +33,10 @@ describe("signingSettings", () => {
   });
 
   it("reads the endpoint, account and profile when everything is set, ignoring stray spaces", () => {
-    expect(signingSettings({ ...ALL, AZURE_ARTIFACT_SIGNING_ACCOUNT: " connectaggregator\n" })).toEqual({
+    expect(signingSettings({ ...ALL, AZURE_ARTIFACT_SIGNING_ACCOUNT: " jumpgate\n" })).toEqual({
       enabled: true,
       endpoint: "https://eus.codesigning.azure.net",
-      account: "connectaggregator",
+      account: "jumpgate",
       profile: "public",
     });
   });
@@ -67,7 +67,7 @@ describe("metadata", () => {
     const m = metadata(signingSettings(ALL));
     expect(m).toMatchObject({
       Endpoint: "https://eus.codesigning.azure.net",
-      CodeSigningAccountName: "connectaggregator",
+      CodeSigningAccountName: "jumpgate",
       CertificateProfileName: "public",
     });
     // Nothing that could wait for someone to log in on a build machine.
@@ -91,7 +91,7 @@ describe("tauriConfig", () => {
     expect(after("/dlib")).toBe("D:\\t\\bin\\x64\\Azure.CodeSigning.Dlib.dll");
     expect(after("/dmdf")).toBe("D:\\t\\metadata.json");
     // The name Windows shows in the UAC prompt for the .msi.
-    expect(after("/d")).toBe("ConnectAggregator");
+    expect(after("/d")).toBe("Jumpgate");
     expect(args.at(-1)).toBe("%1");
   });
 });
@@ -133,7 +133,7 @@ describe("command line", () => {
     expect(existsSync(confPath)).toBe(true);
     const conf = JSON.parse(readFileSync(confPath, "utf8"));
     const metadataFile = conf.bundle.windows.signCommand.args[conf.bundle.windows.signCommand.args.indexOf("/dmdf") + 1];
-    expect(JSON.parse(readFileSync(metadataFile, "utf8")).CodeSigningAccountName).toBe("connectaggregator");
+    expect(JSON.parse(readFileSync(metadataFile, "utf8")).CodeSigningAccountName).toBe("jumpgate");
   });
 
   it("config: fails clearly when signtool or the signing client is missing", () => {

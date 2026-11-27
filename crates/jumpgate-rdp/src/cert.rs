@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn trust_on_first_use() {
-        let dir = std::env::temp_dir().join(format!("ca-rdp-cert-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jumpgate-rdp-cert-{}", std::process::id()));
         let store = CertStore::new(dir.join("certs.json"));
         let a = fingerprint(b"cert a");
         let b = fingerprint(b"cert b");

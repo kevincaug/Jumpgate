@@ -57,7 +57,7 @@ try {
   await s.waitFor(`return window.__TAURI_INTERNALS__.invoke('plugin:clipboard-manager|read_text').then(t => t === 'from-remote-9', () => false)`, "remote copy on the local clipboard", 15000);
   step("text copied on the server lands on the local clipboard");
 
-  const clipFile = `/tmp/ca-e2e-clip-${process.pid}.txt`;
+  const clipFile = `/tmp/jumpgate-e2e-clip-${process.pid}.txt`;
   await s.exec(`return window.__TAURI_INTERNALS__.invoke('plugin:clipboard-manager|write_text', { text: 'from-local-5' })`);
   if ((await readLocal()) !== "from-local-5") throw new Error("could not set the local clipboard");
   // Refocusing the session is what offers the local clipboard to the server.

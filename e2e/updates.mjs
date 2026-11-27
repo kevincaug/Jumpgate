@@ -3,8 +3,8 @@
 // verifies, a wrongly signed one is refused; then the same through the UI
 // (Settings › Updates, the sidebar notice and the update dialog).
 //
-// e2e/run.sh starts the app with CONNECTAGGREGATOR_UPDATE_ENDPOINT pointing
-// at the server below and CONNECTAGGREGATOR_UPDATE_PUBKEY set to the public
+// e2e/run.sh starts the app with JUMPGATE_UPDATE_ENDPOINT pointing
+// at the server below and JUMPGATE_UPDATE_PUBKEY set to the public
 // half of $E2E_UPDATE_DIR/good.key (debug builds only honour these).
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";

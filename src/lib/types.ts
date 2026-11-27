@@ -1,4 +1,4 @@
-// Mirrors the Rust model in crates/ca-core/src/model.rs (serde camelCase).
+// Mirrors the Rust model in crates/jumpgate-core/src/model.rs (serde camelCase).
 
 export type Protocol = "ssh" | "rdp";
 export type TunnelKind = "local" | "remote" | "dynamic";

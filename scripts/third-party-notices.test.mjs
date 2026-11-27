@@ -17,7 +17,7 @@ const npm = [{ name: "@xterm/xterm", version: "6.0.0", license: "MIT", text: "Co
 describe("third-party notices", () => {
   it("lists every licence text with the libraries that use it", () => {
     const text = renderNotices({ cargo, npm });
-    expect(text).toMatch(/^ConnectAggregator includes the following third-party software/);
+    expect(text).toMatch(/^Jumpgate includes the following third-party software/);
     expect(text).toContain("MIT License (MIT)\nUsed by: anyhow 1.0.98, russh 0.65.1\n\nCopyright (c) Some Author\n\nPermission is hereby granted…");
     expect(text).toContain("Apache License 2.0 (Apache-2.0)\nUsed by: tauri 2.10.0\n\nApache License\nVersion 2.0…");
     expect(text).toContain("@xterm/xterm 6.0.0 (MIT)\n\nCopyright (c) The xterm.js authors");
@@ -26,7 +26,7 @@ describe("third-party notices", () => {
   it("takes only the packages the app ships from package-lock.json", () => {
     const lock = {
       packages: {
-        "": { name: "connectaggregator", version: "0.1.0" },
+        "": { name: "jumpgate", version: "0.1.0" },
         "node_modules/@xterm/xterm": { version: "6.0.0", license: "MIT" },
         "node_modules/react": { version: "19.2.0", license: "MIT" },
         "node_modules/vitest": { version: "4.0.0", license: "MIT", dev: true },

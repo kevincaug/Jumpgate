@@ -1,6 +1,6 @@
 //! Prints what an importer finds in a file, without changing anything.
-//! Usage: cargo run -p ca-core --example import_preview -- <royalTs|mRemoteNg|rdpFiles|sshConfig|csv> <file>...
-use ca_core::import::{import, ImportKind};
+//! Usage: cargo run -p jumpgate-core --example import_preview -- <royalTs|mRemoteNg|rdpFiles|sshConfig|csv> <file>...
+use jumpgate_core::import::{import, ImportKind};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);

@@ -28,7 +28,7 @@ interface Props {
   recent: string[];
 }
 
-const EXPANDED_KEY = "ca.expandedFolders";
+const EXPANDED_KEY = "jumpgate.expandedFolders";
 
 function loadExpanded(): Set<string> {
   try {
@@ -38,7 +38,7 @@ function loadExpanded(): Set<string> {
   }
 }
 
-const SECTIONS_KEY = "ca.collapsedSections";
+const SECTIONS_KEY = "jumpgate.collapsedSections";
 
 export function Sidebar({ doc, actions, openMenu, footer, width, recent }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {

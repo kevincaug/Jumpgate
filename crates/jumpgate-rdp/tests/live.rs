@@ -1,9 +1,9 @@
 //! Live test against a real RDP server (e.g. xrdp). Skipped unless
-//! CA_RDP_TEST_PORT, CA_RDP_TEST_USER and CA_RDP_TEST_PASSWORD are set
-//! (server on 127.0.0.1). CA_RDP_TEST_CLIPBOARD=1 also checks clipboard
+//! JUMPGATE_RDP_TEST_PORT, JUMPGATE_RDP_TEST_USER and JUMPGATE_RDP_TEST_PASSWORD are set
+//! (server on 127.0.0.1). JUMPGATE_RDP_TEST_CLIPBOARD=1 also checks clipboard
 //! sharing; it types `xclip` commands into a focused terminal on the server.
-//! CA_RDP_TEST_NLA_PORT points at a server with NLA (e.g. FreeRDP's shadow
-//! server) to check that rejected logons are reported as such. CA_RDP_TEST_DUMP=<path> writes the final screen as
+//! JUMPGATE_RDP_TEST_NLA_PORT points at a server with NLA (e.g. FreeRDP's shadow
+//! server) to check that rejected logons are reported as such. JUMPGATE_RDP_TEST_DUMP=<path> writes the final screen as
 //! raw RGBA (convert with: magick -size WxH -depth 8 rgba:<path> out.png).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,9 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ca_rdp::cert::{CertPrompt, CertStore};
-use ca_rdp::session::{CertVerifier, MSG_FRAME};
-use ca_rdp::{connect, run, Input, Output, RdpParams};
+use jumpgate_rdp::cert::{CertPrompt, CertStore};
+use jumpgate_rdp::session::{CertVerifier, MSG_FRAME};
+use jumpgate_rdp::{connect, run, Input, Output, RdpParams};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
@@ -57,14 +57,14 @@ impl Screen {
 #[tokio::test]
 async fn logs_on_draws_and_takes_input() {
     let (Ok(port), Ok(user), Ok(password)) = (
-        std::env::var("CA_RDP_TEST_PORT"),
-        std::env::var("CA_RDP_TEST_USER"),
-        std::env::var("CA_RDP_TEST_PASSWORD"),
+        std::env::var("JUMPGATE_RDP_TEST_PORT"),
+        std::env::var("JUMPGATE_RDP_TEST_USER"),
+        std::env::var("JUMPGATE_RDP_TEST_PASSWORD"),
     ) else {
         return;
     };
     let port: u16 = port.parse().unwrap();
-    let dir = std::env::temp_dir().join(format!("ca-rdp-live-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jumpgate-rdp-live-{}", std::process::id()));
     let certs = CertStore::new(dir.join("certs.json"));
     let verifier = Accept(AtomicUsize::new(0));
     let params = RdpParams {
@@ -129,7 +129,7 @@ async fn logs_on_draws_and_takes_input() {
     assert!(frames.load(Ordering::SeqCst) > before, "typing produced no screen updates");
 
     // Clipboard, server -> here: copy on the server with xclip (if installed there).
-    if std::env::var("CA_RDP_TEST_CLIPBOARD").is_ok() {
+    if std::env::var("JUMPGATE_RDP_TEST_CLIPBOARD").is_ok() {
         type_text(&tx, "echo -n remote-clip-42 | xclip -selection clipboard\n");
         let got = wait_for(|| clips.lock().unwrap().iter().any(|t| t == "remote-clip-42")).await;
         assert!(got, "remote copy did not reach the local side: {:?}", clips.lock().unwrap());
@@ -146,7 +146,7 @@ async fn logs_on_draws_and_takes_input() {
         assert_eq!(text.replace("\r\n", "\n"), "local clip\nline 2");
     }
 
-    if let Ok(path) = std::env::var("CA_RDP_TEST_DUMP") {
+    if let Ok(path) = std::env::var("JUMPGATE_RDP_TEST_DUMP") {
         let s = screen.lock().unwrap();
         std::fs::write(&path, &s.px).unwrap();
         println!("screen {}x{} written to {path}", s.w, s.h);
@@ -221,14 +221,14 @@ fn type_text(tx: &mpsc::UnboundedSender<Input>, text: &str) {
 #[tokio::test]
 async fn nla_rejects_wrong_password_as_logon_failure() {
     let (Ok(port), Ok(user), Ok(password)) = (
-        std::env::var("CA_RDP_TEST_NLA_PORT"),
-        std::env::var("CA_RDP_TEST_USER"),
-        std::env::var("CA_RDP_TEST_PASSWORD"),
+        std::env::var("JUMPGATE_RDP_TEST_NLA_PORT"),
+        std::env::var("JUMPGATE_RDP_TEST_USER"),
+        std::env::var("JUMPGATE_RDP_TEST_PASSWORD"),
     ) else {
         return;
     };
     let port: u16 = port.parse().unwrap();
-    let dir = std::env::temp_dir().join(format!("ca-rdp-nla-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jumpgate-rdp-nla-{}", std::process::id()));
     let certs = CertStore::new(dir.join("certs.json"));
     let verifier = Accept(AtomicUsize::new(0));
     let attempt = |password: String| RdpParams {
@@ -246,8 +246,8 @@ async fn nla_rejects_wrong_password_as_logon_failure() {
     let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let local = tcp.local_addr().unwrap();
     let err = connect(tcp, local, &attempt("not-the-password".into()), &certs, &verifier, false).await.err().unwrap();
-    match err.downcast_ref::<ca_rdp::session::RdpError>() {
-        Some(ca_rdp::session::RdpError::LogonFailed(reason)) => assert!(reason.contains("incorrect"), "{reason}"),
+    match err.downcast_ref::<jumpgate_rdp::session::RdpError>() {
+        Some(jumpgate_rdp::session::RdpError::LogonFailed(reason)) => assert!(reason.contains("incorrect"), "{reason}"),
         _ => panic!("expected a logon failure, got {err:#}"),
     }
 

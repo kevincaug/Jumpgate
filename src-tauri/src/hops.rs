@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 
 use anyhow::{anyhow, Result};
-use ca_core::vault::Vault;
-use ca_core::{Connection, CredentialKind, Document, Protocol};
-use ca_ssh::agent::AgentLocation;
-use ca_ssh::{Auth, HopSpec};
+use jumpgate_core::vault::Vault;
+use jumpgate_core::{Connection, CredentialKind, Document, Protocol};
+use jumpgate_ssh::agent::AgentLocation;
+use jumpgate_ssh::{Auth, HopSpec};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 

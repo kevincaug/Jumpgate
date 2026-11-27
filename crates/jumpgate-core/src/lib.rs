@@ -1,4 +1,4 @@
-//! Core data model for ConnectAggregator: the connection document (folders,
+//! Core data model for Jumpgate: the connection document (folders,
 //! connections, credentials), its on-disk store, and the encrypted vault that
 //! holds secrets such as passwords and private keys.
 

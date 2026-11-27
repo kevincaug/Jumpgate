@@ -6,10 +6,10 @@ servers. They run on Linux only (WebKitGTK); Windows and macOS are covered by
 the CI builds.
 
 ```sh
-sudo E2E_WORK=/tmp/ca-e2e ./e2e/setup-servers.sh   # OpenSSH :2222 (+ :2223 keyboard-interactive only), xrdp :3389, FreeRDP NLA :3390; user tester/testpass123
+sudo E2E_WORK=/tmp/jumpgate-e2e ./e2e/setup-servers.sh   # OpenSSH :2222 (+ :2223 keyboard-interactive only), xrdp :3389, FreeRDP NLA :3390; user tester/testpass123
 cargo install tauri-driver --locked
 npx tauri build --debug --no-bundle
-E2E_WORK=/tmp/ca-e2e ./e2e/run.sh                   # screenshots land in $E2E_WORK/shots
+E2E_WORK=/tmp/jumpgate-e2e ./e2e/run.sh                   # screenshots land in $E2E_WORK/shots
 ```
 
 | Script | Covers |

@@ -1,4 +1,5 @@
 mod commands;
+mod data_dir;
 mod error;
 mod hops;
 mod logging;
@@ -23,10 +24,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::UpdateState::default())
         .setup(|app| {
-            // CONNECTAGGREGATOR_DATA_DIR allows a portable / test data folder.
-            let data_dir = match std::env::var_os("CONNECTAGGREGATOR_DATA_DIR") {
+            // JUMPGATE_DATA_DIR allows a portable / test data folder.
+            let data_dir = match std::env::var_os("JUMPGATE_DATA_DIR") {
                 Some(d) => d.into(),
-                None => app.path().app_data_dir()?,
+                None => data_dir::adopt_old(app.path().app_data_dir()?),
             };
             std::fs::create_dir_all(&data_dir)?;
             tracing::info!("data folder: {}", data_dir.display());
@@ -77,5 +78,5 @@ pub fn run() {
             update::update_install,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running ConnectAggregator");
+        .expect("error while running Jumpgate");
 }

@@ -1,4 +1,4 @@
-use ca_core::vault::{Secret, Vault};
+use jumpgate_core::vault::{Secret, Vault};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use uuid::Uuid;

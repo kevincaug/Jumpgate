@@ -63,7 +63,7 @@ fn test_overrides() -> (Option<String>, Option<String>) {
         return (None, None);
     }
     let var = |name| std::env::var(name).ok().filter(|v: &String| !v.trim().is_empty());
-    (var("CONNECTAGGREGATOR_UPDATE_ENDPOINT"), var("CONNECTAGGREGATOR_UPDATE_PUBKEY"))
+    (var("JUMPGATE_UPDATE_ENDPOINT"), var("JUMPGATE_UPDATE_PUBKEY"))
 }
 
 fn updater(app: &AppHandle) -> anyhow::Result<Updater> {

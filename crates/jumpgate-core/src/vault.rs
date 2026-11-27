@@ -21,8 +21,11 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::store::write_atomic;
 
-const FORMAT: &str = "connectaggregator-vault";
-const KEYRING_SERVICE: &str = "ConnectAggregator";
+const FORMAT: &str = "jumpgate-vault";
+const KEYRING_SERVICE: &str = "Jumpgate";
+/// What the app saved before it was renamed Jumpgate; still read, never written.
+const OLD_FORMAT: &str = "connectaggregator-vault";
+const OLD_KEYRING_SERVICE: &str = "ConnectAggregator";
 
 /// The secret half of a [`crate::Credential`].
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Zeroize, ZeroizeOnDrop)]
@@ -152,7 +155,7 @@ impl Vault {
             Ok(v) => Ok(Some(v)),
             // A stale key (e.g. the password was changed on another machine): forget it.
             Err(_) => {
-                let _ = keychain_entry(id)?.delete_credential();
+                let _ = keychain_entry(KEYRING_SERVICE, id)?.delete_credential();
                 Ok(None)
             }
         }
@@ -206,16 +209,13 @@ impl Vault {
     }
 
     pub fn remember_in_keychain(&self) -> Result<()> {
-        keychain_entry(self.id)?
+        keychain_entry(KEYRING_SERVICE, self.id)?
             .set_secret(self.key.as_ref())
             .map_err(|e| anyhow!("could not save to the system keychain: {e}"))
     }
 
     pub fn forget_keychain(&self) -> Result<()> {
-        match keychain_entry(self.id)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(anyhow!("could not remove from the system keychain: {e}")),
-        }
+        forget_key(&keychain_entry(KEYRING_SERVICE, self.id)?, &keychain_entry(OLD_KEYRING_SERVICE, self.id)?)
     }
 
     pub fn is_remembered(&self) -> bool {
@@ -261,8 +261,8 @@ impl Vault {
 fn read_file(path: &Path) -> Result<VaultFile> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let file: VaultFile = serde_json::from_slice(&bytes).context("not a vault file")?;
-    if file.format != FORMAT {
-        bail!("not a ConnectAggregator vault");
+    if file.format != FORMAT && file.format != OLD_FORMAT {
+        bail!("not a Jumpgate vault");
     }
     if file.version != 1 {
         bail!("vault version {} is newer than this app supports", file.version);
@@ -270,13 +270,47 @@ fn read_file(path: &Path) -> Result<VaultFile> {
     Ok(file)
 }
 
-fn keychain_entry(id: Uuid) -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, &format!("vault-key-{id}"))
-        .map_err(|e| anyhow!("system keychain unavailable: {e}"))
+fn keychain_entry(service: &str, id: Uuid) -> Result<keyring::Entry> {
+    keyring::Entry::new(service, &format!("vault-key-{id}")).map_err(|e| anyhow!("system keychain unavailable: {e}"))
 }
 
 fn keychain_get(id: Uuid) -> Result<Option<Zeroizing<[u8; 32]>>> {
-    match keychain_entry(id)?.get_secret() {
+    read_key(&keychain_entry(KEYRING_SERVICE, id)?, &keychain_entry(OLD_KEYRING_SERVICE, id)?)
+}
+
+/// One entry in the system keychain.
+trait KeySlot {
+    fn get(&self) -> keyring::Result<Vec<u8>>;
+    fn set(&self, secret: &[u8]) -> keyring::Result<()>;
+    fn delete(&self) -> keyring::Result<()>;
+}
+
+impl KeySlot for keyring::Entry {
+    fn get(&self) -> keyring::Result<Vec<u8>> {
+        self.get_secret()
+    }
+    fn set(&self, secret: &[u8]) -> keyring::Result<()> {
+        self.set_secret(secret)
+    }
+    fn delete(&self) -> keyring::Result<()> {
+        self.delete_credential()
+    }
+}
+
+/// The remembered key from `current`, or else from `old` (the entry saved
+/// before the app was renamed), which then moves to `current`.
+fn read_key<S: KeySlot>(current: &S, old: &S) -> Result<Option<Zeroizing<[u8; 32]>>> {
+    if let Some(key) = key_in(current)? {
+        return Ok(Some(key));
+    }
+    let Some(key) = key_in(old)? else { return Ok(None) };
+    current.set(key.as_ref()).map_err(|e| anyhow!("could not save to the system keychain: {e}"))?;
+    let _ = old.delete();
+    Ok(Some(key))
+}
+
+fn key_in(slot: &impl KeySlot) -> Result<Option<Zeroizing<[u8; 32]>>> {
+    match slot.get() {
         Ok(bytes) => {
             let bytes = Zeroizing::new(bytes);
             if bytes.len() != 32 {
@@ -289,6 +323,16 @@ fn keychain_get(id: Uuid) -> Result<Option<Zeroizing<[u8; 32]>>> {
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(anyhow!("system keychain unavailable: {e}")),
     }
+}
+
+fn forget_key<S: KeySlot>(current: &S, old: &S) -> Result<()> {
+    for slot in [current, old] {
+        match slot.delete() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(e) => return Err(anyhow!("could not remove from the system keychain: {e}")),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -316,6 +360,91 @@ mod tests {
         assert!(Vault::unlock(&path, "hunter2").is_err());
         let v = Vault::unlock(&path, "correct horse").unwrap();
         assert!(v.contains(id));
+    }
+
+    #[test]
+    fn opens_a_vault_saved_by_connectaggregator_and_saves_it_as_jumpgate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.json");
+        let id = Uuid::new_v4();
+        Vault::create(&path, "pw").unwrap().set(id, Secret::with_password("x")).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, raw.replace("\"jumpgate-vault\"", "\"connectaggregator-vault\"")).unwrap();
+
+        let mut v = Vault::unlock(&path, "pw").unwrap();
+        assert!(v.contains(id));
+        v.set(id, Secret::with_password("y")).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"jumpgate-vault\""));
+    }
+
+    #[test]
+    fn refuses_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.json");
+        Vault::create(&path, "pw").unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, raw.replace("\"jumpgate-vault\"", "\"other-vault\"")).unwrap();
+        let err = Vault::unlock(&path, "pw").err().expect("another format is refused");
+        assert!(err.to_string().contains("not a Jumpgate vault"), "{err}");
+    }
+
+    /// A keychain entry in memory.
+    #[derive(Default)]
+    struct FakeSlot(std::cell::RefCell<Option<Vec<u8>>>);
+
+    impl FakeSlot {
+        fn holding(key: [u8; 32]) -> Self {
+            Self(std::cell::RefCell::new(Some(key.to_vec())))
+        }
+        fn key(&self) -> Option<Vec<u8>> {
+            self.0.borrow().clone()
+        }
+    }
+
+    impl KeySlot for FakeSlot {
+        fn get(&self) -> keyring::Result<Vec<u8>> {
+            self.0.borrow().clone().ok_or(keyring::Error::NoEntry)
+        }
+        fn set(&self, secret: &[u8]) -> keyring::Result<()> {
+            *self.0.borrow_mut() = Some(secret.to_vec());
+            Ok(())
+        }
+        fn delete(&self) -> keyring::Result<()> {
+            self.0.borrow_mut().take().map(drop).ok_or(keyring::Error::NoEntry)
+        }
+    }
+
+    #[test]
+    fn a_key_remembered_by_connectaggregator_moves_to_the_jumpgate_entry() {
+        let (current, old) = (FakeSlot::default(), FakeSlot::holding([7; 32]));
+        assert_eq!(*read_key(&current, &old).unwrap().unwrap(), [7; 32]);
+        assert_eq!(current.key(), Some(vec![7; 32]));
+        assert_eq!(old.key(), None);
+    }
+
+    #[test]
+    fn the_jumpgate_entry_comes_first() {
+        let (current, old) = (FakeSlot::holding([1; 32]), FakeSlot::holding([2; 32]));
+        assert_eq!(*read_key(&current, &old).unwrap().unwrap(), [1; 32]);
+        assert_eq!(old.key(), Some(vec![2; 32]));
+    }
+
+    #[test]
+    fn no_key_under_either_name() {
+        assert!(read_key(&FakeSlot::default(), &FakeSlot::default()).unwrap().is_none());
+        // Not a key (wrong length): ignored, and left where it is.
+        let old = FakeSlot(std::cell::RefCell::new(Some(vec![1; 5])));
+        let current = FakeSlot::default();
+        assert!(read_key(&current, &old).unwrap().is_none());
+        assert_eq!(current.key(), None);
+    }
+
+    #[test]
+    fn forgetting_removes_the_key_under_both_names() {
+        let (current, old) = (FakeSlot::holding([1; 32]), FakeSlot::holding([2; 32]));
+        forget_key(&current, &old).unwrap();
+        assert_eq!((current.key(), old.key()), (None, None));
+        forget_key(&current, &old).unwrap();
     }
 
     #[test]

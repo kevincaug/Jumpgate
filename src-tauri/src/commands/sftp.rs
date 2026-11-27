@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ca_ssh::sftp::{DirEntry, SftpClient};
-use ca_ssh::transfer::{CancelFlag, Progress, Report};
+use jumpgate_ssh::sftp::{DirEntry, SftpClient};
+use jumpgate_ssh::transfer::{CancelFlag, Progress, Report};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -96,7 +96,7 @@ impl Drop for Running<'_> {
 /// A cancelled transfer fails with exactly "cancelled", which the UI shows
 /// as such; other errors read as one line.
 fn finish(result: anyhow::Result<Report>) -> CmdResult<Report> {
-    result.map_err(|e| anyhow::anyhow!(ca_ssh::transfer::describe(&e)).into())
+    result.map_err(|e| anyhow::anyhow!(jumpgate_ssh::transfer::describe(&e)).into())
 }
 
 /// Copies a remote file or folder to `local` (the path of the copy).

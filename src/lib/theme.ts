@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 export type ThemeMode = "system" | "light" | "dark";
 export type Theme = "light" | "dark";
 
-const CACHE_KEY = "ca.theme";
+const CACHE_KEY = "jumpgate.theme";
 
 export function isThemeMode(v: unknown): v is ThemeMode {
   return v === "system" || v === "light" || v === "dark";

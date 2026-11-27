@@ -1,13 +1,13 @@
 # Security
 
-ConnectAggregator holds the keys to other computers: saved passwords and
+Jumpgate holds the keys to other computers: saved passwords and
 private keys, host keys and certificates, open sessions. Security reports are
 very welcome.
 
 ## Reporting a vulnerability
 
 Please **don't open a public issue**. Report it privately through
-[GitHub's private vulnerability reporting](https://github.com/kevincaug/ConnectAggregator/security/advisories/new)
+[GitHub's private vulnerability reporting](https://github.com/kevincaug/Jumpgate/security/advisories/new)
 (the repository's **Security** tab › **Report a vulnerability**).
 
 Include what you found, how to reproduce it, and the version (Settings ›

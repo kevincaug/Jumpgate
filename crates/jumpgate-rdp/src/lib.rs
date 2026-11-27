@@ -1,4 +1,4 @@
-//! Embedded Remote Desktop sessions for ConnectAggregator, built on IronRDP.
+//! Embedded Remote Desktop sessions for Jumpgate, built on IronRDP.
 //!
 //! [`session::connect`] performs the RDP connection sequence (TLS, NLA /
 //! CredSSP, capability exchange) over any byte stream — a TCP socket, or a
