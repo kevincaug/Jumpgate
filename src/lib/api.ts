@@ -21,9 +21,25 @@ export type SessionEvent =
   | { type: "banner"; text: string }
   | { type: "closed"; exitCode: number | null };
 
+/** How far a transfer has got (bytes and files). */
 export interface Progress {
   done: number;
   total: number;
+  filesDone: number;
+  filesTotal: number;
+  /** Still finding out what is in a folder. */
+  scanning: boolean;
+  /** The file being copied, relative to the transferred folder. */
+  current: string;
+}
+
+/** What a finished transfer copied, and what it could not. */
+export interface TransferReport {
+  files: number;
+  bytes: number;
+  failed: { path: string; error: string }[];
+  failedCount: number;
+  skipped: string[];
 }
 
 export interface AgentKey {
@@ -87,16 +103,20 @@ export const api = {
   sftpMkdir: (sessionId: string, path: string) => invoke<void>("sftp_mkdir", { sessionId, path }),
   sftpRename: (sessionId: string, from: string, to: string) => invoke<void>("sftp_rename", { sessionId, from, to }),
   sftpRemove: (sessionId: string, path: string) => invoke<void>("sftp_remove", { sessionId, path }),
-  sftpDownload: (sessionId: string, remote: string, local: string, onProgress: (p: Progress) => void) => {
+  /** Copies a remote file or folder to `local` (the path of the copy). */
+  sftpDownload: (sessionId: string, transferId: string, remote: string, local: string, onProgress: (p: Progress) => void) => {
     const ch = new Channel<Progress>();
     ch.onmessage = onProgress;
-    return invoke<void>("sftp_download", { sessionId, remote, local, onProgress: ch });
+    return invoke<TransferReport>("sftp_download", { sessionId, transferId, remote, local, onProgress: ch });
   },
-  sftpUpload: (sessionId: string, local: string, remote: string, onProgress: (p: Progress) => void) => {
+  /** Copies a local file or folder to `remote` (the path of the copy). */
+  sftpUpload: (sessionId: string, transferId: string, local: string, remote: string, onProgress: (p: Progress) => void) => {
     const ch = new Channel<Progress>();
     ch.onmessage = onProgress;
-    return invoke<void>("sftp_upload", { sessionId, local, remote, onProgress: ch });
+    return invoke<TransferReport>("sftp_upload", { sessionId, transferId, local, remote, onProgress: ch });
   },
+  sftpCancel: (transferId: string) => invoke<void>("sftp_cancel", { transferId }),
+  localPathExists: (path: string) => invoke<boolean>("local_path_exists", { path }),
 };
 
 /** Tauri rejects with the error string from the backend. */

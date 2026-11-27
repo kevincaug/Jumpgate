@@ -68,6 +68,8 @@ pub fn run() {
             sftp::sftp_remove,
             sftp::sftp_download,
             sftp::sftp_upload,
+            sftp::sftp_cancel,
+            sftp::local_path_exists,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ConnectAggregator");

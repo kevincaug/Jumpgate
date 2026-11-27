@@ -12,6 +12,7 @@ pub mod forward;
 pub mod known_hosts;
 pub mod sftp;
 pub mod shell;
+pub mod transfer;
 
 pub use client::{Auth, HopSpec, Interaction, SshConnection};
 pub use russh;

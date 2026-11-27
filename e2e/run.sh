@@ -29,4 +29,5 @@ run settings settings.mjs
 rm -rf "$WORK/logs" && mkdir -p "$WORK/logs"
 E2E_LOGDIR="$WORK/logs" run extras extras.mjs
 E2E_AGENT_KEY="$WORK/sshd/client_ed25519" run panes panes-agent.mjs
+run files files.mjs
 echo "screenshots in $WORK/shots"

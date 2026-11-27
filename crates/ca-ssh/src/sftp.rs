@@ -1,15 +1,11 @@
 //! SFTP file browsing and transfers over an established connection.
 
-use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
 use russh_sftp::client::SftpSession;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::client::SshConnection;
-
-const CHUNK: usize = 256 * 1024;
 
 #[derive(Clone, Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -32,8 +28,9 @@ pub struct DirEntry {
     pub permissions: Option<u32>,
 }
 
+/// Browsing and file operations; transfers are in [`crate::transfer`].
 pub struct SftpClient {
-    session: SftpSession,
+    pub(crate) session: SftpSession,
 }
 
 impl SftpClient {
@@ -112,47 +109,6 @@ impl SftpClient {
         } else {
             self.session.remove_file(path).await?;
         }
-        Ok(())
-    }
-
-    /// Copies a remote file to `local`. `progress(done, total)` is called
-    /// after every chunk.
-    pub async fn download(&self, remote: &str, local: &Path, mut progress: impl FnMut(u64, u64)) -> Result<()> {
-        let mut src = self.session.open(remote).await.with_context(|| format!("opening {remote}"))?;
-        let total = src.metadata().await.ok().and_then(|m| m.size).unwrap_or(0);
-        let mut dst = tokio::fs::File::create(local).await.with_context(|| format!("creating {}", local.display()))?;
-        let mut buf = vec![0u8; CHUNK];
-        let mut done = 0u64;
-        loop {
-            let n = src.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            dst.write_all(&buf[..n]).await?;
-            done += n as u64;
-            progress(done, total);
-        }
-        dst.flush().await?;
-        Ok(())
-    }
-
-    /// Copies a local file to `remote`, replacing it if it exists.
-    pub async fn upload(&self, local: &Path, remote: &str, mut progress: impl FnMut(u64, u64)) -> Result<()> {
-        let mut src = tokio::fs::File::open(local).await.with_context(|| format!("opening {}", local.display()))?;
-        let total = src.metadata().await.map(|m| m.len()).unwrap_or(0);
-        let mut dst = self.session.create(remote).await.with_context(|| format!("creating {remote}"))?;
-        let mut buf = vec![0u8; CHUNK];
-        let mut done = 0u64;
-        loop {
-            let n = src.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            dst.write_all(&buf[..n]).await?;
-            done += n as u64;
-            progress(done, total);
-        }
-        dst.shutdown().await?;
         Ok(())
     }
 

@@ -250,18 +250,26 @@ table.grid input, table.grid select { width: 100%; }
   width: 420px; min-width: 260px; display: flex; flex-direction: column;
   border-left: 1px solid var(--border); background: var(--bg-elev);
 }
-.sftp-bar { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
+.sftp-bar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
 .sftp-bar input { flex: 1; font-family: var(--mono); font-size: 12px; }
-.sftp-list { flex: 1; overflow: auto; }
+.sftp-list { flex: 1; overflow: auto; user-select: none; }
 .sftp-list table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .sftp-list th { position: sticky; top: 0; background: var(--bg-elev); text-align: left; font-weight: 500; color: var(--text-dim); padding: 4px 6px; }
 .sftp-list td { padding: 3px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
 .sftp-list tr.entry:hover { background: var(--bg-hover); }
 .sftp-list tr.entry.selected { background: var(--bg-active); }
+.sftp-list tr.entry.drop-target { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--bg-hover); }
 .sftp-list td.num { text-align: right; color: var(--text-dim); }
 .sftp-drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
-.transfers { border-top: 1px solid var(--border); max-height: 140px; overflow: auto; font-size: 12px; }
-.transfer { padding: 4px 8px; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+.transfers { border-top: 1px solid var(--border); max-height: 200px; overflow: auto; font-size: 12px; }
+.transfers-head { display: flex; justify-content: flex-end; padding: 2px 4px 0; }
+.transfer { padding: 4px 8px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 8px; align-items: center; }
+.transfer .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transfer .full, .transfer .progress, .transfer .current { grid-column: 1 / -1; }
+.transfer .current { color: var(--text-dim); font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transfer button.small { padding: 0 6px; }
+.transfer-details { margin: 2px 0 4px; padding-left: 16px; max-height: 120px; overflow: auto; }
+.transfer-details li { margin: 1px 0; word-break: break-all; }
 .progress { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--bg-hover); overflow: hidden; }
 .progress > div { height: 100%; background: var(--accent); }
 

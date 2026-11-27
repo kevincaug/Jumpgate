@@ -48,8 +48,13 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
   chains of any length
 - Tunnels per connection: local (`-L`), remote (`-R`) and SOCKS5 (`-D`),
   auto-start or toggled from the tab
-- SFTP side panel: browse, upload (also by dropping files from the desktop),
-  download, rename, delete, new folder
+- SFTP side panel: browse, rename, delete, new folder; upload and download
+  files and whole folders (subfolders, empty folders and permissions
+  included), several at a time (Ctrl/⌘-click, Shift-click), or drop files
+  and folders from the desktop onto the panel or onto a folder in it.
+  Progress shows bytes and files; transfers can be cancelled (no
+  half-copied files are left); a file that can't be copied is listed and
+  the rest carries on; replacing anything is asked first
 - Credential vault: reusable credentials shared by many connections; secrets
   encrypted with your master password (Argon2id + XChaCha20-Poly1305),
   optionally unlocked automatically through the macOS Keychain / Windows
@@ -74,7 +79,6 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
 
 - RDP: copying files or images through the clipboard, sound, drive/printer
   redirection, RD Gateway, Kerberos-only servers (NTLM is used)
-- Folder uploads/downloads in SFTP
 
 ## Keyboard shortcuts
 
@@ -158,8 +162,8 @@ src              the UI (React + TypeScript)
 2. ~~SFTP browser and SSH tunnels~~
 3. ~~Embedded RDP tabs (IronRDP), RDP via SSH gateway~~
 4. ~~Importers: Royal TS, mRemoteNG, `.rdp`, `~/.ssh/config`, CSV~~
-5. ~~SSH agent / Pageant, themes and fonts, session logging, split panes~~;
-   next: folder transfers in SFTP
+5. ~~SSH agent / Pageant, themes and fonts, session logging, split panes,
+   folder transfers in SFTP~~
 6. Release: code signing and notarization, auto-update, open-source licence
 
 ## License

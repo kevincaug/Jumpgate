@@ -29,6 +29,8 @@ pub struct AppState {
     pub sessions: tokio::sync::Mutex<HashMap<String, SessionSlot>>,
     pub settings_store: crate::settings::SettingsStore,
     pub settings: Mutex<crate::settings::Settings>,
+    /// Running SFTP transfers by the id the UI gave them, to cancel them.
+    pub transfers: Mutex<HashMap<String, ca_ssh::transfer::CancelFlag>>,
 }
 
 impl AppState {
@@ -58,6 +60,7 @@ impl AppState {
             vault_path,
             vault: Mutex::new(vault),
             sessions: tokio::sync::Mutex::new(HashMap::new()),
+            transfers: Mutex::new(HashMap::new()),
         })
     }
 }
