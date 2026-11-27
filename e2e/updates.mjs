@@ -30,6 +30,7 @@ const goodSig = signed("good.bin", payload, "good.key");
 const badSig = signed("bad.bin", payload, "bad.key");
 const files = { "/good.bin": payload, "/bad.bin": payload };
 let manifest = null;
+let serverDown = false;
 const release = (version, file, signature) => {
   const entry = { url: `http://127.0.0.1:${PORT}${file}`, signature };
   manifest = {
@@ -40,9 +41,16 @@ const release = (version, file, signature) => {
   };
 };
 const server = createServer((req, res) => {
-  if (req.url === "/latest.json" && manifest) {
+  if (serverDown) {
+    res.writeHead(503);
+    res.end();
+  } else if (req.url === "/latest.json" && manifest) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(manifest));
+  } else if (req.url === "/stall.bin") {
+    // Sends a little, then nothing: a connection that stalled.
+    res.writeHead(200, { "content-type": "application/octet-stream", "content-length": payload.length });
+    res.write(payload.subarray(0, 1000));
   } else if (files[req.url]) {
     res.writeHead(200, { "content-type": "application/octet-stream", "content-length": files[req.url].length });
     res.end(files[req.url]);
@@ -138,6 +146,18 @@ try {
   await s.waitFor(`return !!document.querySelector('button[aria-label="Update to version 9.9.9"]')`, "footer notice");
   step("a newer version shows a notice at the bottom of the sidebar");
 
+  // Offline at a later check: the notice stays, the error shows in Settings.
+  serverDown = true;
+  await openUpdatesTab();
+  await clickButton(".modal", "Check now");
+  await s.waitFor(`return document.querySelector('.modal .update-status')?.classList.contains('error-text')`, "failed check");
+  await clickButton(".modal-footer", "Done");
+  if (!(await s.exec(`return !!document.querySelector('button[aria-label="Update to version 9.9.9"]')`))) {
+    throw new Error("the notice went away after a failed check");
+  }
+  serverDown = false;
+  step("a failed later check (offline) keeps the notice; the error shows in Settings");
+
   await s.exec(`if(!document.body.textContent.includes('lab key')) ${rowOf("Lab")}.click()`);
   await s.exec(`(${rowOf("lab key")}).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
   await until(`return !!document.querySelector('.tab-pane:not(.hidden) .status-dot.connected')`, "lab key connected");
@@ -157,6 +177,26 @@ try {
   await clickButton(".modal-footer", "Close");
   step("a wrongly signed update is refused in the dialog; nothing restarts and the session stays open");
 
+  // A download that stalls: Later still closes the dialog, and a retry ends
+  // with an error (read timeout) instead of hanging.
+  release("9.9.9", "/stall.bin", goodSig);
+  await openUpdatesTab();
+  await clickButton(".modal", "Check now");
+  await s.waitFor(`return (${updateStatus.replace("return ", "")}) === 'Version 9.9.9 is available.'`, "stalled release offered");
+  await clickButton(".modal-footer", "Done");
+  await s.exec(`document.querySelector('button[aria-label="Update to version 9.9.9"]').click()`);
+  await clickButton(".modal-footer", "Install and restart");
+  await s.waitFor(`return (document.querySelector('.modal')?.textContent ?? '').includes('Downloading')`, "downloading");
+  await sleep(1500);
+  await clickButton(".modal-footer", "Later");
+  await s.waitFor(`return !document.querySelector('.modal')`, "dialog closed during a stalled download");
+  await s.exec(`document.querySelector('button[aria-label="Update to version 9.9.9"]').click()`);
+  await clickButton(".modal-footer", "Install and restart");
+  await s.waitFor(`return !!document.querySelector('.modal [role="alert"]')`, "stalled download ends with an error", 60000);
+  const stalled = await s.exec(`return document.querySelector('.modal [role="alert"]').textContent`);
+  await clickButton(".modal-footer", "Close");
+  step(`a stalled download can be left with Later, and ends with an error instead of hanging ("${stalled}")`);
+
   await openUpdatesTab();
   await s.exec(`[...document.querySelectorAll('.modal label.check')].find(l=>l.textContent.includes('Check for updates automatically')).querySelector('input').click()`);
   await clickButton(".modal-footer", "Done");
@@ -170,6 +210,7 @@ try {
   process.exitCode = 1;
 } finally {
   await s.close().catch(() => {});
+  server.closeAllConnections();
   server.close();
   await sleep(100);
 }

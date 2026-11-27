@@ -18,3 +18,18 @@ export function sessionWarning(openSessions: number): string | null {
   if (openSessions <= 0) return null;
   return `${openSessions} open session${openSessions === 1 ? "" : "s"} will close.`;
 }
+
+/** A check began: an update already on offer stays on offer. */
+export function checkStarted(prev: UpdateStatus): UpdateStatus {
+  return { ...prev, state: "checking" };
+}
+
+/** The server answered: a newer version (`info`) or none. */
+export function checkFinished(_prev: UpdateStatus, info: UpdateInfo | null, now: number): UpdateStatus {
+  return info ? { state: "available", info, checkedAt: now } : { state: "current", checkedAt: now };
+}
+
+/** The check failed (offline, server down): keep any update already found. */
+export function checkFailed(prev: UpdateStatus, error: string, now: number): UpdateStatus {
+  return { state: "error", error, ...(prev.info ? { info: prev.info } : {}), checkedAt: now };
+}

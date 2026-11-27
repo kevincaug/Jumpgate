@@ -13,6 +13,11 @@ use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use crate::error::CmdResult;
 
+/// A connection that can't be made, or goes quiet this long, fails instead
+/// of leaving a check or download hanging (no limit on total download time).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
 const SIGNATURE_MISMATCH: &str = "The update's signature doesn't match the publisher's key, so it was not installed.";
 
 /// A newer version on offer.
@@ -70,7 +75,9 @@ fn updater(app: &AppHandle) -> anyhow::Result<Updater> {
     if let Some(problem) = update_config_error(configured, pubkey.is_some()) {
         anyhow::bail!(problem);
     }
-    let mut builder = app.updater_builder();
+    let mut builder = app
+        .updater_builder()
+        .configure_client(|client| client.connect_timeout(CONNECT_TIMEOUT).read_timeout(READ_TIMEOUT));
     if let Some(endpoint) = endpoint {
         builder = builder.endpoints(vec![endpoint.parse()?])?;
     }

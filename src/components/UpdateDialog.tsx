@@ -9,13 +9,16 @@ type Phase = { step: "ask" } | { step: "downloading"; progress: UpdateProgress |
 /** Offers a newer version; installing downloads it, verifies it and restarts the app. */
 export function UpdateDialog({ info, openSessions, onClose }: { info: UpdateInfo; openSessions: number; onClose(): void }) {
   const [phase, setPhase] = useState<Phase>({ step: "ask" });
-  const busy = phase.step === "downloading" || phase.step === "installing";
+  // Only installing can't be left; a download can go on (or stall) without the dialog.
+  const installing = phase.step === "installing";
+  const downloading = phase.step === "downloading";
   const warning = sessionWarning(openSessions);
 
   const install = async () => {
     setPhase({ step: "downloading", progress: null });
     try {
-      await api.updateDownload((progress) => setPhase({ step: "downloading", progress }));
+      // Progress can arrive after the download finished or failed: it only updates a running download.
+      await api.updateDownload((progress) => setPhase((ph) => (ph.step === "downloading" ? { step: "downloading", progress } : ph)));
       setPhase({ step: "installing" });
       await api.updateInstall(); // restarts the app when it succeeds
     } catch (e) {
@@ -27,16 +30,16 @@ export function UpdateDialog({ info, openSessions, onClose }: { info: UpdateInfo
   return (
     <Modal
       title="Update available"
-      onClose={busy ? undefined : onClose}
+      onClose={installing ? undefined : onClose}
       footer={
         phase.step === "error" ? (
           <button onClick={onClose}>Close</button>
         ) : (
           <>
-            <button onClick={onClose} disabled={busy}>
+            <button onClick={onClose} disabled={installing}>
               Later
             </button>
-            <button className="primary" onClick={() => void install()} disabled={busy}>
+            <button className="primary" onClick={() => void install()} disabled={installing || downloading}>
               Install and restart
             </button>
           </>

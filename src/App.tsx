@@ -36,7 +36,7 @@ import {
 import { adhocConnection, isAdhoc, type QuickTarget } from "./lib/quickConnect";
 import { allSchemes, DEFAULT_SETTINGS, normalizeSettings, pushRecent, type AppSettings } from "./lib/settings";
 import { applyThemeMode, cachedThemeMode, useEffectiveTheme } from "./lib/theme";
-import { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, type UpdateStatus } from "./lib/updates";
+import { CHECK_INTERVAL_MS, checkFailed, checkFinished, checkStarted, FIRST_CHECK_DELAY_MS, type UpdateStatus } from "./lib/updates";
 import { credentialsUsedBy, deleteConnection, deleteFolder, effectiveColor, moveItem, upsert } from "./lib/tree";
 import {
   newConnection,
@@ -208,14 +208,19 @@ export default function App() {
   // ------------------------------------------------------------ updates
   /** Asks the update server for a newer version. Failures only show in Settings › Updates. */
   const checkForUpdates = useCallback(async () => {
-    setUpdate((u) => ({ ...u, state: "checking" }));
+    setUpdate(checkStarted);
     try {
       const info = await api.updateCheck();
-      setUpdate(info ? { state: "available", info, checkedAt: Date.now() } : { state: "current", checkedAt: Date.now() });
+      setUpdate((u) => checkFinished(u, info, Date.now()));
     } catch (e) {
-      setUpdate({ state: "error", error: errorText(e), checkedAt: Date.now() });
+      setUpdate((u) => checkFailed(u, errorText(e), Date.now()));
     }
   }, []);
+
+  // The offer went away (the server has nothing newer any more): close the dialog.
+  useEffect(() => {
+    if (!update.info) setShowUpdate(false);
+  }, [update.info]);
 
   useEffect(() => {
     if (!settings.updates.autoCheck) return;
@@ -610,7 +615,7 @@ export default function App() {
               <button className="small ghost" onClick={() => pushDialog({ kind: "import" })}>
                 Import
               </button>
-              {update.state === "available" && update.info && (
+              {update.info && (
                 <button
                   className="small update-notice"
                   aria-label={`Update to version ${update.info.version}`}
