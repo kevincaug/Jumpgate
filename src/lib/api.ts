@@ -51,6 +51,20 @@ export interface AgentKey {
   certificate: boolean;
 }
 
+/** A newer version on offer (from update_check). */
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+  notes: string | null;
+  /** RFC 3339, as published. */
+  date: string | null;
+}
+
+export interface UpdateProgress {
+  done: number;
+  total: number | null;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   docLoad: () => invoke<Document>("doc_load"),
@@ -117,6 +131,17 @@ export const api = {
   },
   sftpCancel: (transferId: string) => invoke<void>("sftp_cancel", { transferId }),
   localPathExists: (path: string) => invoke<boolean>("local_path_exists", { path }),
+
+  /** A newer version, or null when this is the latest. */
+  updateCheck: () => invoke<UpdateInfo | null>("update_check"),
+  /** Downloads the update from the last check and verifies its signature. */
+  updateDownload: (onProgress: (p: UpdateProgress) => void) => {
+    const ch = new Channel<UpdateProgress>();
+    ch.onmessage = onProgress;
+    return invoke<void>("update_download", { onProgress: ch });
+  },
+  /** Installs the downloaded update and restarts the app. */
+  updateInstall: () => invoke<void>("update_install"),
 };
 
 /** Tauri rejects with the error string from the backend. */

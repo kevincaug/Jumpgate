@@ -9,7 +9,7 @@ mod state;
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
-use commands::{doc, import, rdp, sftp, ssh, vault};
+use commands::{doc, import, rdp, sftp, ssh, update, vault};
 
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -20,6 +20,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::UpdateState::default())
         .setup(|app| {
             // CONNECTAGGREGATOR_DATA_DIR allows a portable / test data folder.
             let data_dir = match std::env::var_os("CONNECTAGGREGATOR_DATA_DIR") {
@@ -70,6 +72,9 @@ pub fn run() {
             sftp::sftp_upload,
             sftp::sftp_cancel,
             sftp::local_path_exists,
+            update::update_check,
+            update::update_download,
+            update::update_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ConnectAggregator");

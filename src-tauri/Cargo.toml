@@ -29,4 +29,5 @@ tauri-plugin-dialog = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
+tauri-plugin-updater = "2"
 fontdb = "0.24"

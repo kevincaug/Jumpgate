@@ -30,4 +30,12 @@ rm -rf "$WORK/logs" && mkdir -p "$WORK/logs"
 E2E_LOGDIR="$WORK/logs" run extras extras.mjs
 E2E_AGENT_KEY="$WORK/sshd/client_ed25519" run panes panes-agent.mjs
 run files files.mjs
+# Updates: a throwaway key pair signs test updates; the app (debug build) is
+# pointed at the test server and trusts only the good key.
+mkdir -p "$WORK/upd"
+npx tauri signer generate --ci -p "" -f -w "$WORK/upd/good.key" >/dev/null
+npx tauri signer generate --ci -p "" -f -w "$WORK/upd/bad.key" >/dev/null
+CONNECTAGGREGATOR_UPDATE_ENDPOINT=http://127.0.0.1:17654/latest.json \
+CONNECTAGGREGATOR_UPDATE_PUBKEY="$(cat "$WORK/upd/good.key.pub")" \
+E2E_UPDATE_DIR="$WORK/upd" run updates updates.mjs
 echo "screenshots in $WORK/shots"
