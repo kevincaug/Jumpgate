@@ -15,6 +15,7 @@ async-trait.workspace = true
 uuid.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -5,6 +5,9 @@
 //! CA_SSH_TEST_KEY    path to an unencrypted private key authorized for the user
 //! CA_SSH_TEST_ENC_KEY path to a key encrypted with the passphrase "keypass"
 //! CA_SSH_TEST_KBD_PORT (optional) sshd allowing keyboard-interactive only
+//! CA_SSH_TEST_RSA_KEY (optional) an authorized RSA key, for the SSH agent test
+//!
+//! The agent tests also need OpenSSH's `ssh-agent` and `ssh-add`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -90,6 +93,7 @@ fn hop(e: &Env, host: &str, auth: Vec<Auth>, allow_prompt: bool) -> HopSpec {
         auth,
         allow_prompt,
         keepalive_secs: 0,
+        forward_agent: None,
     }
 }
 
@@ -98,8 +102,13 @@ fn kh(dir: &tempfile::TempDir) -> Arc<KnownHosts> {
 }
 
 async fn run_echo(conn: &SshConnection) -> String {
+    run_command(conn, "echo marker-$((40+2))").await
+}
+
+/// Runs `cmd` in a login shell and returns everything the shell printed.
+async fn run_command(conn: &SshConnection, cmd: &str) -> String {
     let (w, mut r) = open_shell(conn, "xterm-256color", 80, 24, None).await.unwrap();
-    w.write(b"echo marker-$((40+2)); exit\n".to_vec()).await.unwrap();
+    w.write(format!("{cmd}; exit\n").into_bytes()).await.unwrap();
     let mut out = Vec::new();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, r.next()).await {
@@ -257,6 +266,133 @@ async fn key_logins_including_encrypted_key_prompt() {
     assert_eq!(*ui.accepted.lock().unwrap(), [(0, SecretKind::KeyPassphrase, "keypass".to_string())]);
 }
 
+/// A private ssh-agent for one test, killed on drop.
+struct TestAgent {
+    child: std::process::Child,
+    socket: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl TestAgent {
+    /// `None` when OpenSSH's ssh-agent is not installed.
+    fn start(keys: &[&str]) -> Option<Self> {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("agent.sock");
+        let child = std::process::Command::new("ssh-agent")
+            .arg("-D")
+            .arg("-a")
+            .arg(&socket)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let agent = Self { child, socket, _dir: dir };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !agent.socket.exists() {
+            assert!(std::time::Instant::now() < deadline, "ssh-agent did not start");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // ssh-add reads passphrases through SSH_ASKPASS: the encrypted test
+        // key's is "keypass".
+        let askpass = agent._dir.path().join("askpass.sh");
+        std::fs::write(&askpass, "#!/bin/sh\necho keypass\n").unwrap();
+        std::fs::set_permissions(&askpass, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        for key in keys {
+            let status = std::process::Command::new("ssh-add")
+                .arg(key)
+                .env("SSH_AUTH_SOCK", &agent.socket)
+                .env("SSH_ASKPASS", &askpass)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env("DISPLAY", ":0")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "ssh-add {key}");
+        }
+        Some(agent)
+    }
+
+    fn location(&self) -> ca_ssh::agent::AgentLocation {
+        ca_ssh::agent::AgentLocation::Path(self.socket.clone())
+    }
+}
+
+impl Drop for TestAgent {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[tokio::test]
+async fn agent_login_and_forwarding() {
+    let Some(e) = env() else { return };
+    let Some(agent) = TestAgent::start(&[&e.key]) else { return };
+    let keys = ca_ssh::agent::list_keys(&agent.location()).await.unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys[0].fingerprint.starts_with("SHA256:"));
+
+    // Logs in with the agent's key alone; no prompts allowed.
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Arc::new(TestUi::default());
+    let spec = HopSpec {
+        forward_agent: Some(agent.location()),
+        ..hop(&e, "127.0.0.1", vec![Auth::Agent(agent.location())], false)
+    };
+    let conn = SshConnection::connect(vec![spec], kh(&dir), ui.clone()).await.unwrap();
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 0);
+    // With forwarding, the server sees the same key.
+    let out = run_command(&conn, "ssh-add -l").await;
+    assert!(out.contains(&keys[0].fingerprint), "{out}");
+
+    // Without forwarding the server has no agent.
+    let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", vec![Auth::Agent(agent.location())], false)], kh(&dir), ui)
+        .await
+        .unwrap();
+    let out = run_command(&conn, "ssh-add -l; echo status=$?").await;
+    assert!(!out.contains(&keys[0].fingerprint) && out.contains("status=2"), "{out}");
+
+    // RSA keys are signed with rsa-sha2 (OpenSSH no longer accepts ssh-rsa).
+    let Ok(rsa) = std::env::var("CA_SSH_TEST_RSA_KEY") else { return };
+    let agent = TestAgent::start(&[&rsa]).unwrap();
+    let ui = Arc::new(TestUi::default());
+    let spec = hop(&e, "127.0.0.1", vec![Auth::Agent(agent.location())], false);
+    let conn = SshConnection::connect(vec![spec], kh(&dir), ui).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
+}
+
+#[tokio::test]
+async fn encrypted_key_file_is_used_through_the_agent() {
+    let Some(e) = env() else { return };
+    let Some(agent) = TestAgent::start(&[&e.enc_key]) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // The passphrase prompt would be answered with "cancel": it must not come.
+    let ui = Arc::new(TestUi::default());
+    let auth = vec![Auth::KeyFile { path: e.enc_key.clone().into(), passphrase: None }, Auth::Agent(agent.location())];
+    let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", auth, true)], kh(&dir), ui.clone()).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn empty_or_missing_agent_falls_back_to_password() {
+    let Some(e) = env() else { return };
+    let Some(agent) = TestAgent::start(&[]) else { return };
+    assert!(ca_ssh::agent::list_keys(&agent.location()).await.unwrap().is_empty());
+    let missing = ca_ssh::agent::AgentLocation::Path("/nonexistent/agent.sock".into());
+    assert!(ca_ssh::agent::list_keys(&missing).await.is_err());
+
+    let dir = tempfile::tempdir().unwrap();
+    let auth = vec![
+        Auth::Agent(missing),
+        Auth::Agent(agent.location()),
+        Auth::Password(Zeroizing::new(e.password.clone())),
+    ];
+    let ui = Arc::new(TestUi::default());
+    let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", auth, false)], kh(&dir), ui).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
+}
+
 #[tokio::test]
 async fn jump_host_then_forwards() {
     let Some(e) = env() else { return };
@@ -316,25 +452,59 @@ async fn jump_host_then_forwards() {
     conn.disconnect().await;
 }
 
+async fn sftp_session(e: &Env, dir: &tempfile::TempDir) -> (SshConnection, ca_ssh::sftp::SftpClient, String) {
+    let ui = Arc::new(TestUi::default());
+    let auth = vec![Auth::Password(Zeroizing::new(e.password.clone()))];
+    let conn = SshConnection::connect(vec![hop(e, "127.0.0.1", auth, false)], kh(dir), ui).await.unwrap();
+    let sftp = ca_ssh::sftp::SftpClient::open(&conn).await.unwrap();
+    let home = sftp.home().await.unwrap();
+    let work = ca_ssh::sftp::join(&home, &format!("ca-test-{}-{}", std::process::id(), dir.path().file_name().unwrap().to_string_lossy()));
+    sftp.mkdir(&work).await.unwrap();
+    (conn, sftp, work)
+}
+
+/// Every file below `root` with its contents, by relative path.
+fn tree(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(dir: &std::path::Path, rel: &str, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            let name = format!("{rel}{}", e.file_name().to_string_lossy());
+            let md = std::fs::symlink_metadata(e.path()).unwrap();
+            if md.is_dir() {
+                out.insert(format!("{name}/"), Vec::new());
+                walk(&e.path(), &format!("{name}/"), out);
+            } else if md.is_file() {
+                out.insert(name, std::fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    let mut out = Default::default();
+    walk(root, "", &mut out);
+    out
+}
+
+fn collect_progress() -> (Arc<std::sync::Mutex<Vec<ca_ssh::transfer::Progress>>>, impl Fn(&ca_ssh::transfer::Progress) + Sync) {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    (seen, move |p: &ca_ssh::transfer::Progress| sink.lock().unwrap().push(p.clone()))
+}
+
 #[tokio::test]
 async fn sftp_browse_upload_download() {
     let Some(e) = env() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let ui = Arc::new(TestUi::default());
-    let auth = vec![Auth::Password(Zeroizing::new(e.password.clone()))];
-    let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", auth, false)], kh(&dir), ui).await.unwrap();
-    let sftp = ca_ssh::sftp::SftpClient::open(&conn).await.unwrap();
-    let home = sftp.home().await.unwrap();
-    let work = ca_ssh::sftp::join(&home, &format!("ca-test-{}", std::process::id()));
-    sftp.mkdir(&work).await.unwrap();
+    let (_conn, sftp, work) = sftp_session(&e, &dir).await;
+    let cancel = ca_ssh::transfer::CancelFlag::default();
 
     let data: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
     let local = dir.path().join("up.bin");
     std::fs::write(&local, &data).unwrap();
     let remote = ca_ssh::sftp::join(&work, "up.bin");
-    let mut last = 0;
-    sftp.upload(&local, &remote, |d, _| last = d).await.unwrap();
-    assert_eq!(last, data.len() as u64);
+    let (seen, progress) = collect_progress();
+    let report = sftp.upload(&local, &remote, &cancel, &progress).await.unwrap();
+    assert_eq!((report.files, report.bytes), (1, data.len() as u64));
+    let last = seen.lock().unwrap().last().cloned().unwrap();
+    assert_eq!((last.done, last.total, last.files_done, last.files_total), (data.len() as u64, data.len() as u64, 1, 1));
 
     let listing = sftp.list(&work).await.unwrap();
     assert_eq!(listing.len(), 1);
@@ -343,9 +513,121 @@ async fn sftp_browse_upload_download() {
     let renamed = ca_ssh::sftp::join(&work, "renamed.bin");
     sftp.rename(&remote, &renamed).await.unwrap();
     let back = dir.path().join("down.bin");
-    sftp.download(&renamed, &back, |_, _| {}).await.unwrap();
+    sftp.download(&renamed, &back, &cancel, &|_| {}).await.unwrap();
     assert_eq!(std::fs::read(&back).unwrap(), data);
 
     sftp.remove(&work).await.unwrap();
-    assert!(!sftp.list(&home).await.unwrap().iter().any(|e| e.path == work));
+    assert!(!sftp.list(&sftp.home().await.unwrap()).await.unwrap().iter().any(|e| e.path == work));
+}
+
+#[tokio::test]
+async fn sftp_folder_upload_and_download() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(e) = env() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, sftp, work) = sftp_session(&e, &dir).await;
+    let cancel = ca_ssh::transfer::CancelFlag::default();
+
+    // A project folder: nested folders, an empty one, an executable, many
+    // small files, a big one, and a link to a folder (not followed).
+    let proj = dir.path().join("proj");
+    std::fs::create_dir_all(proj.join("src/deep")).unwrap();
+    std::fs::create_dir_all(proj.join("empty")).unwrap();
+    std::fs::create_dir_all(proj.join("many")).unwrap();
+    std::fs::write(proj.join("README"), b"hello").unwrap();
+    std::fs::write(proj.join("run.sh"), b"#!/bin/sh\necho ran\n").unwrap();
+    std::fs::set_permissions(proj.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let big: Vec<u8> = (0..1_500_000u32).map(|i| (i % 253) as u8).collect();
+    std::fs::write(proj.join("src/deep/big.bin"), &big).unwrap();
+    for i in 0..30 {
+        std::fs::write(proj.join(format!("many/f{i:02}.txt")), format!("file {i}")).unwrap();
+    }
+    std::os::unix::fs::symlink(proj.join("src"), proj.join("loop")).unwrap();
+
+    let remote = ca_ssh::sftp::join(&work, "proj");
+    let (seen, progress) = collect_progress();
+    let report = sftp.upload(&proj, &remote, &cancel, &progress).await.unwrap();
+    assert_eq!(report.files, 33, "{report:?}");
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(report.skipped, ["proj/loop (link to a folder)"]);
+    {
+        let seen = seen.lock().unwrap();
+        assert!(seen.first().unwrap().scanning);
+        let last = seen.last().unwrap();
+        assert_eq!((last.files_done, last.files_total), (33, 33));
+        assert_eq!(last.done, last.total);
+        assert_eq!(last.total, report.bytes);
+    }
+    let out = run_command(&conn, &format!("cd {remote} && ls -d empty && ./run.sh && cat many/f07.txt; echo; sha256sum src/deep/big.bin")).await;
+    assert!(out.contains("empty") && out.contains("ran") && out.contains("file 7"), "{out}");
+
+    // Uploading again merges into the existing folder.
+    std::fs::write(proj.join("README"), b"changed").unwrap();
+    let again = sftp.upload(&proj, &remote, &cancel, &|_| {}).await.unwrap();
+    assert_eq!(again.files, 33);
+
+    // Download it back: identical tree, executable still executable.
+    let back = dir.path().join("back");
+    std::fs::create_dir(&back).unwrap();
+    let (seen, progress) = collect_progress();
+    let report = sftp.download(&remote, &back.join("proj"), &cancel, &progress).await.unwrap();
+    assert_eq!(report.files, 33);
+    assert!(seen.lock().unwrap().iter().any(|p| p.scanning && p.files_total > 0));
+    let mut expected = tree(&proj);
+    expected.remove("loop/");
+    expected.retain(|k, _| !k.starts_with("loop/"));
+    assert_eq!(tree(&back.join("proj")), expected);
+    let mode = std::fs::metadata(back.join("proj/run.sh")).unwrap().permissions().mode();
+    assert!(mode & 0o100 != 0, "mode {mode:o}");
+
+    // A file the server won't let us read is reported; the rest is copied
+    // and no empty file is left behind. A link to a folder is skipped.
+    run_command(&conn, &format!("chmod 000 {remote}/many/f03.txt && ln -s src {remote}/srclink")).await;
+    let back2 = dir.path().join("back2");
+    let report = sftp.download(&remote, &back2, &cancel, &|_| {}).await.unwrap();
+    assert_eq!((report.files, report.failed_count), (32, 1), "{report:?}");
+    assert_eq!(report.failed[0].path, "proj/many/f03.txt");
+    assert!(report.failed[0].error.contains("ermission"), "{report:?}");
+    assert!(!back2.join("many/f03.txt").exists());
+    assert!(back2.join("many/f04.txt").exists());
+    assert_eq!(report.skipped, ["proj/srclink (link to a folder)"]);
+
+    run_command(&conn, &format!("chmod 644 {remote}/many/f03.txt")).await;
+    sftp.remove(&work).await.unwrap();
+}
+
+#[tokio::test]
+async fn sftp_cancel_removes_the_partial_file() {
+    let Some(e) = env() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let (_conn, sftp, work) = sftp_session(&e, &dir).await;
+    let data = vec![7u8; 20_000_000];
+    let local = dir.path().join("big.bin");
+    std::fs::write(&local, &data).unwrap();
+    let remote = ca_ssh::sftp::join(&work, "big.bin");
+
+    // Cancel as soon as the first bytes are through.
+    let cancel = ca_ssh::transfer::CancelFlag::default();
+    let stop = |p: &ca_ssh::transfer::Progress| {
+        if p.done > 0 {
+            cancel.cancel()
+        }
+    };
+    let err = sftp.upload(&local, &remote, &cancel, &stop).await.unwrap_err();
+    assert!(err.downcast_ref::<ca_ssh::transfer::Cancelled>().is_some(), "{err:#}");
+    assert!(sftp.list(&work).await.unwrap().is_empty(), "partial upload left behind");
+
+    let fine = ca_ssh::transfer::CancelFlag::default();
+    sftp.upload(&local, &remote, &fine, &|_| {}).await.unwrap();
+    let cancel = ca_ssh::transfer::CancelFlag::default();
+    let stop = |p: &ca_ssh::transfer::Progress| {
+        if p.done > 0 {
+            cancel.cancel()
+        }
+    };
+    let back = dir.path().join("back.bin");
+    let err = sftp.download(&remote, &back, &cancel, &stop).await.unwrap_err();
+    assert!(err.downcast_ref::<ca_ssh::transfer::Cancelled>().is_some(), "{err:#}");
+    assert!(!back.exists(), "partial download left behind");
+    sftp.remove(&work).await.unwrap();
 }

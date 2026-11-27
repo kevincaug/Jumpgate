@@ -1,13 +1,15 @@
 mod commands;
 mod error;
 mod hops;
+mod logging;
 mod prompts;
+mod settings;
 mod state;
 
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
-use commands::{doc, import, rdp, sftp, ssh, vault};
+use commands::{doc, import, rdp, sftp, ssh, update, vault};
 
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -18,6 +20,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::UpdateState::default())
         .setup(|app| {
             // CONNECTAGGREGATOR_DATA_DIR allows a portable / test data folder.
             let data_dir = match std::env::var_os("CONNECTAGGREGATOR_DATA_DIR") {
@@ -33,6 +37,9 @@ pub fn run() {
             doc::app_info,
             doc::doc_load,
             doc::doc_save,
+            doc::settings_get,
+            doc::settings_set,
+            doc::system_monospace_fonts,
             vault::vault_status,
             vault::vault_create,
             vault::vault_unlock,
@@ -47,6 +54,10 @@ pub fn run() {
             ssh::session_close,
             ssh::tunnel_list,
             ssh::tunnel_set,
+            ssh::session_log_start,
+            ssh::session_log_stop,
+            ssh::read_text_file,
+            ssh::ssh_agent_keys,
             import::import_preview,
             import::import_apply,
             import::default_ssh_config,
@@ -59,6 +70,11 @@ pub fn run() {
             sftp::sftp_remove,
             sftp::sftp_download,
             sftp::sftp_upload,
+            sftp::sftp_cancel,
+            sftp::local_path_exists,
+            update::update_check,
+            update::update_download,
+            update::update_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ConnectAggregator");

@@ -10,6 +10,8 @@ export interface Folder {
   name: string;
   parentId: string | null;
   sort: number;
+  /** Colour tag (#rrggbb), inherited by everything inside. */
+  color?: string | null;
 }
 
 export interface Tunnel {
@@ -28,6 +30,12 @@ export interface SshSettings {
   startupCommand: string | null;
   fontSize: number | null;
   tunnels: Tunnel[];
+  /** Terminal colour scheme for this connection (overrides the app setting). */
+  scheme?: string | null;
+  /** Try the SSH agent's / Pageant's keys. */
+  useAgent: boolean;
+  /** Forward the agent to the server (ssh -A). */
+  forwardAgent: boolean;
 }
 
 export interface RdpSettings {
@@ -51,6 +59,11 @@ export interface Connection {
   credentialId: string | null;
   gatewayId: string | null;
   notes: string;
+  /** Colour tag (#rrggbb); when unset, the nearest folder's colour applies. */
+  color?: string | null;
+  favorite?: boolean;
+  /** UI only: a quick-connect connection that is not saved (ignored by the backend). */
+  adhoc?: boolean;
   ssh: SshSettings;
   rdp: RdpSettings;
 }
@@ -64,11 +77,20 @@ export interface Credential {
   notes: string;
 }
 
+export interface Snippet {
+  id: string;
+  name: string;
+  text: string;
+  /** Press Enter after sending. */
+  run: boolean;
+}
+
 export interface Document {
   version: number;
   folders: Folder[];
   connections: Connection[];
   credentials: Credential[];
+  snippets?: Snippet[];
 }
 
 export interface VaultStatus {
@@ -132,6 +154,8 @@ export interface LoginPrompt {
   /** The credential the login would be saved to; null means a new one. */
   credential: string | null;
   vault: "unlocked" | "locked" | "missing";
+  /** False for quick-connect sessions, which are not saved. */
+  canSave: boolean;
 }
 
 export interface KbdPrompt {
@@ -177,10 +201,32 @@ export function newConnection(protocol: Protocol, parentId: string | null): Conn
     credentialId: null,
     gatewayId: null,
     notes: "",
-    ssh: { term: "xterm-256color", keepaliveSecs: 30, startupCommand: null, fontSize: null, tunnels: [] },
+    ssh: {
+      term: "xterm-256color",
+      keepaliveSecs: 30,
+      startupCommand: null,
+      fontSize: null,
+      tunnels: [],
+      scheme: null,
+      useAgent: true,
+      forwardAgent: false,
+    },
     rdp: { domain: null, width: null, height: null, resizeMode: "resize", clipboard: true, ignoreCertificate: false },
   };
 }
+
+/** Colour tags offered in pickers. */
+export const TAG_COLORS: { name: string; value: string }[] = [
+  { name: "Red", value: "#e5484d" },
+  { name: "Orange", value: "#f76b15" },
+  { name: "Yellow", value: "#ffc53d" },
+  { name: "Green", value: "#30a46c" },
+  { name: "Teal", value: "#12a594" },
+  { name: "Blue", value: "#0090ff" },
+  { name: "Purple", value: "#8e4ec6" },
+  { name: "Pink", value: "#d6409f" },
+  { name: "Grey", value: "#8b8d98" },
+];
 
 export function newCredential(): Credential {
   return { id: newId(), name: "", username: "", kind: "password", keyPath: null, notes: "" };

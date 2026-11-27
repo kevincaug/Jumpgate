@@ -18,4 +18,9 @@ E2E_WORK=/tmp/ca-e2e ./e2e/run.sh                   # screenshots land in $E2E_W
 | `rdp.mjs` | RDP certificate prompt, desktop rendering, keyboard input, clipboard both ways, RDP through a two-hop SSH gateway |
 | `import.mjs` | import dialog, mRemoteNG import with an encrypted password, Royal TS import with linked credentials |
 | `logins.mjs` | asking for a user name and password (SSH without a user name, RDP after a rejected NLA logon), saving them |
+| `settings.mjs` | theme switch (System / Light / Dark), applied live to the app and terminals, remembered |
+| `extras.mjs` | colour tags, favourites and recents, snippets, session logs, split panes with typing into all, search and quick connect |
 | `credentials.mjs` | saving a typed password to the connection's credential (SSH and RDP), reusing it on the next connection |
+| `files.mjs` | SFTP panel: folder upload and merging, downloading several items, per-file failures, cancelling, multi-select delete (native dialogs answered through `src/lib/dialogs.ts`) |
+| `updates.mjs` | in-app updates against a local update server and throwaway keys: same version, newer version, verified download, wrongly signed update refused (run.sh points the debug build at the server) |
+| `panes-agent.mjs` | SSH agent: the agent check in Settings, logging in with the agent's key, agent forwarding; split shortcuts, moving between panes with the keyboard, dragging dividers |

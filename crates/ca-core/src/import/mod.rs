@@ -90,7 +90,7 @@ impl Imported {
             return *id;
         }
         let id = Uuid::new_v4();
-        self.folders.push(Folder { id, name: name.to_string(), parent_id: parent, sort: 0 });
+        self.folders.push(Folder { id, name: name.to_string(), parent_id: parent, sort: 0, color: None });
         self.folder_paths.insert(key, id);
         id
     }
@@ -172,7 +172,7 @@ impl Imported {
     /// returns the secrets to store in the vault.
     pub fn merge_into(self, doc: &mut Document, root_name: &str) -> HashMap<Uuid, Secret> {
         let root = Uuid::new_v4();
-        doc.folders.push(Folder { id: root, name: root_name.to_string(), parent_id: None, sort: 0 });
+        doc.folders.push(Folder { id: root, name: root_name.to_string(), parent_id: None, sort: 0, color: None });
         for mut f in self.folders {
             f.parent_id = Some(f.parent_id.unwrap_or(root));
             doc.folders.push(f);

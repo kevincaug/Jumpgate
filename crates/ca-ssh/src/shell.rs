@@ -67,6 +67,9 @@ pub async fn open_shell(
     startup_command: Option<&str>,
 ) -> Result<(ShellWriter, ShellReader), SshError> {
     let channel = conn.handle().channel_open_session().await?;
+    if conn.forwards_agent() {
+        channel.agent_forward(false).await?;
+    }
     channel.request_pty(true, term, cols, rows, 0, 0, &[]).await?;
     channel.request_shell(true).await?;
     let (read, write) = channel.split();

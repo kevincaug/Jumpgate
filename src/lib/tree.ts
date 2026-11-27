@@ -125,6 +125,35 @@ export function gatewayCandidates(doc: Document, connectionId: string): Connecti
   return doc.connections.filter((c) => c.protocol === "ssh" && !goesThrough(c)).sort(byName);
 }
 
+/** The colour tag that applies to a connection: its own, or the nearest folder's. */
+export function effectiveColor(doc: Document, c: Connection): string | null {
+  if (c.color) return c.color;
+  const seen = new Set<string>();
+  let id = c.parentId;
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const f = doc.folders.find((x) => x.id === id);
+    if (!f) break;
+    if (f.color) return f.color;
+    id = f.parentId;
+  }
+  return null;
+}
+
+/** The colour a folder shows: its own, or inherited from a parent folder. */
+export function folderColor(doc: Document, folderId: string): string | null {
+  const seen = new Set<string>();
+  let id: string | null = folderId;
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const f = doc.folders.find((x) => x.id === id);
+    if (!f) break;
+    if (f.color) return f.color;
+    id = f.parentId;
+  }
+  return null;
+}
+
 /** All credential ids a connection needs, including those of its gateways. */
 export function credentialsUsedBy(doc: Document, connectionId: string): string[] {
   const out: string[] = [];

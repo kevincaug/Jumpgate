@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ca_core::{Tunnel, TunnelKind};
+use ca_core::{Connection, Tunnel, TunnelKind};
 use ca_ssh::forward::{self, Forward};
 use ca_ssh::shell::{open_shell, ShellEvent};
 use ca_ssh::SshConnection;
@@ -30,13 +30,15 @@ pub async fn ssh_open(
     cols: u32,
     rows: u32,
     on_event: Channel<InvokeResponseBody>,
+    adhoc: Option<Connection>,
 ) -> CmdResult<()> {
     let (hops, settings, targets) = {
-        let doc = state.doc.lock().unwrap();
+        let doc = with_adhoc(&state.doc.lock().unwrap(), adhoc.as_ref());
         let vault = state.vault.lock().unwrap();
-        let hops = hops_for(&doc, vault.as_ref(), connection_id)?;
+        let agent = state.settings.lock().unwrap().ssh.agent_location();
+        let hops = hops_for(&doc, vault.as_ref(), connection_id, &agent)?;
         let conn = doc.connection(connection_id).cloned().ok_or_else(|| anyhow::anyhow!("connection not found"))?;
-        (hops, conn.ssh, hop_infos(&doc, connection_id))
+        (hops, conn.ssh, mark_unsaved(hop_infos(&doc, connection_id), adhoc.as_ref()))
     };
     let banner_ch = on_event.clone();
     let ui = Arc::new(SessionUi::new(
@@ -76,10 +78,17 @@ pub async fn ssh_open(
     };
 
     let out = on_event.clone();
+    let log: Arc<std::sync::Mutex<Option<crate::logging::SessionLog>>> = Default::default();
+    let log_for_reader = log.clone();
     let reader_task = tokio::spawn(async move {
         while let Some(ev) = reader.next().await {
             match ev {
                 ShellEvent::Output(bytes) => {
+                    if let Some(l) = log_for_reader.lock().unwrap().as_mut() {
+                        if let Err(e) = l.write(&bytes) {
+                            tracing::warn!("session log: {e:#}");
+                        }
+                    }
                     if out.send(InvokeResponseBody::Raw(bytes)).is_err() {
                         break;
                     }
@@ -96,6 +105,7 @@ pub async fn ssh_open(
         reader: reader_task.abort_handle(),
         tunnels: Default::default(),
         sftp: Default::default(),
+        log,
     });
     sessions.insert(session_id, SessionSlot::Ssh(session.clone()));
     drop(sessions);
@@ -143,6 +153,55 @@ pub async fn session_close(state: State<'_, AppState>, session_id: String) -> Cm
         None => {}
     }
     Ok(())
+}
+
+/// The document plus a quick-connect connection, which is never saved.
+pub fn with_adhoc(doc: &ca_core::Document, adhoc: Option<&Connection>) -> ca_core::Document {
+    let mut d = doc.clone();
+    if let Some(a) = adhoc {
+        d.connections.retain(|c| c.id != a.id);
+        d.connections.push(a.clone());
+    }
+    d
+}
+
+/// Quick-connect hops have nothing to save login details to.
+pub fn mark_unsaved(mut hops: Vec<crate::hops::HopInfo>, adhoc: Option<&Connection>) -> Vec<crate::hops::HopInfo> {
+    if let Some(a) = adhoc {
+        for h in hops.iter_mut().filter(|h| h.connection_id == a.id) {
+            h.saved = false;
+        }
+    }
+    hops
+}
+
+// ---------------------------------------------------------------- session logs
+
+/// Starts recording a terminal's output to `path` (appending).
+#[tauri::command]
+pub async fn session_log_start(state: State<'_, AppState>, session_id: String, path: String, header: String) -> CmdResult<()> {
+    let s = ssh_session(&state, &session_id).await?;
+    let log = crate::logging::SessionLog::open(std::path::Path::new(&path), &header)?;
+    *s.log.lock().unwrap() = Some(log);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn session_log_stop(state: State<'_, AppState>, session_id: String) -> CmdResult<()> {
+    if let Ok(s) = ssh_session(&state, &session_id).await {
+        s.log.lock().unwrap().take();
+    }
+    Ok(())
+}
+
+/// Reads a small text file the user picked (e.g. a colour scheme to import).
+#[tauri::command]
+pub fn read_text_file(path: String) -> CmdResult<String> {
+    let meta = std::fs::metadata(&path)?;
+    if meta.len() > 2 * 1024 * 1024 {
+        bail_cmd!("the file is too large");
+    }
+    Ok(std::fs::read_to_string(&path)?)
 }
 
 // ---------------------------------------------------------------- tunnels
@@ -225,4 +284,15 @@ pub async fn tunnel_set(state: State<'_, AppState>, session_id: String, tunnel_i
         }
     }
     Ok(())
+}
+
+/// The keys the SSH agent offers, for checking the agent setting. `path` is
+/// the agent path as typed in Settings (empty: the system's agent).
+#[tauri::command]
+pub async fn ssh_agent_keys(path: String) -> CmdResult<Vec<ca_ssh::agent::AgentKey>> {
+    let location = crate::settings::SshPrefs { agent_path: path }.agent_location();
+    match ca_ssh::agent::list_keys(&location).await {
+        Ok(keys) => Ok(keys),
+        Err(e) => bail_cmd!("{e}"),
+    }
 }

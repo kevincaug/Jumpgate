@@ -21,6 +21,9 @@ pub struct Document {
     pub connections: Vec<Connection>,
     #[serde(default)]
     pub credentials: Vec<Credential>,
+    /// Saved commands that can be sent to terminals.
+    #[serde(default)]
+    pub snippets: Vec<Snippet>,
 }
 
 impl Default for Document {
@@ -30,8 +33,22 @@ impl Default for Document {
             folders: Vec::new(),
             connections: Vec::new(),
             credentials: Vec::new(),
+            snippets: Vec::new(),
         }
     }
+}
+
+/// A saved command for terminals.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Snippet {
+    pub id: Uuid,
+    pub name: String,
+    /// Text sent to the terminal; may span several lines.
+    pub text: String,
+    /// Press Enter after sending.
+    #[serde(default = "default_true")]
+    pub run: bool,
 }
 
 impl Document {
@@ -84,6 +101,9 @@ pub struct Folder {
     pub parent_id: Option<Uuid>,
     #[serde(default)]
     pub sort: i64,
+    /// Colour tag (`#rrggbb`), inherited by everything inside.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -125,6 +145,11 @@ pub struct Connection {
     pub gateway_id: Option<Uuid>,
     #[serde(default)]
     pub notes: String,
+    /// Colour tag (`#rrggbb`); when unset, the nearest folder's colour applies.
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub favorite: bool,
     #[serde(default)]
     pub ssh: SshSettings,
     #[serde(default)]
@@ -146,6 +171,8 @@ impl Connection {
             credential_id: None,
             gateway_id: None,
             notes: String::new(),
+            color: None,
+            favorite: false,
             ssh: Default::default(),
             rdp: Default::default(),
         }
@@ -164,6 +191,14 @@ pub struct SshSettings {
     pub startup_command: Option<String>,
     pub font_size: Option<u16>,
     pub tunnels: Vec<Tunnel>,
+    /// Terminal colour scheme for this connection, overriding the app setting.
+    pub scheme: Option<String>,
+    /// Try the keys of the SSH agent / Pageant (after a stored key or password).
+    pub use_agent: bool,
+    /// Let the server use the local agent (`ssh -A`), e.g. for git or a
+    /// further hop. Off by default: whoever controls the server can then use
+    /// your keys while you are connected.
+    pub forward_agent: bool,
 }
 
 impl Default for SshSettings {
@@ -174,6 +209,9 @@ impl Default for SshSettings {
             startup_command: None,
             font_size: None,
             tunnels: Vec::new(),
+            scheme: None,
+            use_agent: true,
+            forward_agent: false,
         }
     }
 }
@@ -291,6 +329,8 @@ mod tests {
             credential_id: None,
             gateway_id: gateway,
             notes: String::new(),
+            color: None,
+            favorite: false,
             ssh: Default::default(),
             rdp: Default::default(),
         }

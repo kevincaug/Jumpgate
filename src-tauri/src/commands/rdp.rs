@@ -64,15 +64,17 @@ pub async fn rdp_open(
     height: u16,
     scale_factor: u32,
     on_event: Channel<InvokeResponseBody>,
+    adhoc: Option<ca_core::Connection>,
 ) -> CmdResult<()> {
     let (conn, hops, mut username, mut password, infos) = {
-        let doc = state.doc.lock().unwrap();
+        let doc = crate::commands::ssh::with_adhoc(&state.doc.lock().unwrap(), adhoc.as_ref());
         let vault = state.vault.lock().unwrap();
         let conn = doc.connection(connection_id).cloned().ok_or_else(|| anyhow::anyhow!("connection not found"))?;
         if conn.protocol != Protocol::Rdp {
             bail_cmd!("not an RDP connection");
         }
-        let hops = hops_for(&doc, vault.as_ref(), connection_id)?;
+        let agent = state.settings.lock().unwrap().ssh.agent_location();
+        let hops = hops_for(&doc, vault.as_ref(), connection_id, &agent)?;
         let username = effective_username(&doc, &conn);
         let password = conn
             .credential_id
@@ -80,7 +82,7 @@ pub async fn rdp_open(
             .and_then(|s| s.password.clone())
             .filter(|p| !p.is_empty())
             .map(Zeroizing::new);
-        (conn, hops, username, password, hop_infos(&doc, connection_id))
+        (conn, hops, username, password, crate::commands::ssh::mark_unsaved(hop_infos(&doc, connection_id), adhoc.as_ref()))
     };
     let ui = Arc::new(SessionUi::new(state.prompts.clone(), session_id.clone(), Box::new(|_| {}), infos));
     // The RDP server itself comes after its SSH gateways in the hop numbering.

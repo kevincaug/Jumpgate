@@ -1,0 +1,143 @@
+name: Release
+
+# Pushing a tag like v0.2.0 builds the macOS and Windows installers with the
+# updater key and publishes them, with latest.json for the in-app updater,
+# to the public releases repository. The release stays a draft until every
+# file is uploaded, so installed apps never see a half-finished release.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASES_REPO: kevincaug/ConnectAggregator-releases
+
+jobs:
+  check:
+    name: Check version and key
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/release-manifest.mjs check "$GITHUB_REF_NAME"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            files: |
+              target/universal-apple-darwin/release/bundle/dmg/*.dmg
+              target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+              target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+          - name: Windows
+            os: windows-latest
+            args: ""
+            rust_targets: ""
+            files: |
+              target/release/bundle/nsis/*-setup.exe
+              target/release/bundle/nsis/*-setup.exe.sig
+              target/release/bundle/msi/*.msi
+              target/release/bundle/msi/*.msi.sig
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build installers and signed update files
+        # bash on Windows too: PowerShell's npm wrapper may not pass on `--`.
+        shell: bash
+        run: npm run tauri build -- ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # checkout can turn an annotated tag into a plain one; fetch it as pushed.
+      - run: git fetch --force --tags origin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      # Each artifact keeps its bundle folders (dmg/, macos/, nsis/, msi/).
+      - name: Put the files in one folder
+        run: bash scripts/release-prepare.sh release "${TAG#v}"
+      - name: Release notes
+        run: |
+          set -euo pipefail
+          if [ "$(git cat-file -t "$TAG")" = tag ]; then
+            # An annotated tag: its message is the release notes.
+            git tag -l --format='%(contents)' "$TAG" > notes.md
+          else
+            prev=$(git describe --tags --abbrev=0 --match 'v*.*.*' "$TAG^" 2>/dev/null || true)
+            range="${prev:+$prev..}$TAG"
+            git log --no-merges --format='- %s' "$range" | head -n 100 > notes.md
+          fi
+          cat notes.md
+      # Before anything is created: fails if an update is missing or not
+      # signed with the key whose public half is built into the app.
+      - name: Write latest.json and check every signature
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          node scripts/release-manifest.mjs manifest release "$VERSION" \
+            "https://github.com/$RELEASES_REPO/releases/download/$TAG" notes.md > latest.json
+          cat latest.json
+      - name: Create the draft release and upload the files
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          if gh release view "$TAG" --repo "$RELEASES_REPO" --json isDraft --jq .isDraft 2>/dev/null | grep -q false; then
+            echo "::error::$TAG is already published in $RELEASES_REPO"
+            exit 1
+          fi
+          # A draft left by an earlier failed run is reused.
+          gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$RELEASES_REPO" --draft --target main \
+                 --title "ConnectAggregator $VERSION" --notes-file notes.md
+          gh release upload "$TAG" release/* latest.json --repo "$RELEASES_REPO" --clobber
+      - name: Publish
+        run: gh release edit "$TAG" --repo "$RELEASES_REPO" --draft=false --latest

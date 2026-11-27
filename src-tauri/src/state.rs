@@ -27,6 +27,10 @@ pub struct AppState {
     pub rdp_certs: Arc<ca_rdp::cert::CertStore>,
     pub prompts: Arc<PromptBroker>,
     pub sessions: tokio::sync::Mutex<HashMap<String, SessionSlot>>,
+    pub settings_store: crate::settings::SettingsStore,
+    pub settings: Mutex<crate::settings::Settings>,
+    /// Running SFTP transfers by the id the UI gave them, to cancel them.
+    pub transfers: Mutex<HashMap<String, ca_ssh::transfer::CancelFlag>>,
 }
 
 impl AppState {
@@ -42,7 +46,11 @@ impl AppState {
         } else {
             None
         };
+        let settings_store = crate::settings::SettingsStore::new(data_dir.join("settings.json"));
+        let settings = Mutex::new(settings_store.load());
         Ok(Self {
+            settings_store,
+            settings,
             known_hosts: Arc::new(KnownHosts::new(data_dir.join("known_hosts"))),
             rdp_certs: Arc::new(ca_rdp::cert::CertStore::new(data_dir.join("rdp_certificates.json"))),
             prompts: Arc::new(PromptBroker::new(app)),
@@ -52,6 +60,7 @@ impl AppState {
             vault_path,
             vault: Mutex::new(vault),
             sessions: tokio::sync::Mutex::new(HashMap::new()),
+            transfers: Mutex::new(HashMap::new()),
         })
     }
 }
@@ -78,6 +87,8 @@ pub struct SshSession {
     pub reader: AbortHandle,
     pub tunnels: tokio::sync::Mutex<HashMap<Uuid, TunnelState>>,
     pub sftp: tokio::sync::Mutex<Option<Arc<SftpClient>>>,
+    /// Where terminal output is being recorded, if anywhere.
+    pub log: Arc<std::sync::Mutex<Option<crate::logging::SessionLog>>>,
 }
 
 #[derive(Default)]
