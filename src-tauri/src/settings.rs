@@ -20,11 +20,29 @@ pub enum ThemeMode {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: ThemeMode,
+    pub ssh: SshPrefs,
     /// Everything else (terminal fonts and colour schemes, …) belongs to the
     /// UI, which validates it (see `src/lib/settings.ts`). Kept as-is so
     /// settings from newer versions are not lost on save.
     #[serde(flatten)]
     pub ui: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SshPrefs {
+    /// Agent socket (macOS, Linux) or named pipe (Windows); `pageant` for
+    /// Pageant only. Empty: the system's agent(s).
+    pub agent_path: String,
+}
+
+impl SshPrefs {
+    pub fn agent_location(&self) -> ca_ssh::agent::AgentLocation {
+        match self.agent_path.trim() {
+            "" => ca_ssh::agent::AgentLocation::System,
+            path => ca_ssh::agent::AgentLocation::Path(crate::hops::expand_home(path)),
+        }
+    }
 }
 
 /// Families of the monospace fonts installed on this computer, sorted.

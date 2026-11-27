@@ -17,6 +17,21 @@ import { TerminalTab, type SessionStatus } from "./components/TerminalTab";
 import { VaultDialog } from "./components/VaultDialog";
 import { api, errorText, type AppInfo } from "./lib/api";
 import { AppearanceContext } from "./lib/appearance";
+import {
+  computeLayout,
+  equalize,
+  equalizeAll,
+  moveDivider,
+  neighbour,
+  pane as leaf,
+  removePane,
+  renamePane,
+  splitPane,
+  type Direction,
+  type Divider,
+  type Layout,
+  type Side,
+} from "./lib/layout";
 import { adhocConnection, isAdhoc, type QuickTarget } from "./lib/quickConnect";
 import { allSchemes, DEFAULT_SETTINGS, normalizeSettings, pushRecent, type AppSettings } from "./lib/settings";
 import { applyThemeMode, cachedThemeMode, useEffectiveTheme } from "./lib/theme";
@@ -42,11 +57,11 @@ interface Pane {
   status: SessionStatus;
 }
 
-/** A tab holds one or more panes, side by side ("row") or stacked ("column"). */
+/** A tab holds one or more panes, arranged by `layout` (split tree of session ids). */
 interface Tab {
   id: string;
   panes: Pane[];
-  direction: "row" | "column";
+  layout: Layout;
   activePane: string;
   /** Keystrokes typed in one terminal pane go to all of them. */
   broadcast: boolean;
@@ -67,12 +82,36 @@ type Dialog =
   | { kind: "vault"; reason?: string; then?: () => void }
   | { kind: "folder"; folder: Folder; isNew: boolean };
 
-type Palette = { mode: "open" } | { mode: "split"; tabId: string; direction: "row" | "column" };
+type Palette = { mode: "open" } | { mode: "split"; tabId: string; direction: Direction };
 
 const EMPTY_DOC: Document = { version: 1, folders: [], connections: [], credentials: [], snippets: [] };
 const isMac = navigator.platform.toUpperCase().includes("MAC");
 const MOD = isMac ? "⌘" : "Ctrl+Shift+";
 const MAX_PANES = 6;
+/** Panes can't be dragged smaller than this. */
+const MIN_PANE_PX = 80;
+
+/** Split and pane-focus shortcuts: iTerm2's on macOS, Windows Terminal's elsewhere. */
+const SHORTCUTS = isMac
+  ? { splitRight: "⌘D", splitDown: "⇧⌘D", focus: "⌥⌘ + arrow keys", closePane: "⌘W" }
+  : { splitRight: "Alt+Shift+=", splitDown: "Alt+Shift+-", focus: "Alt + arrow keys", closePane: "Ctrl+Shift+W" };
+
+const ARROWS: Record<string, Side> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+
+/** Which pane shortcut a key press is, if any. */
+function paneShortcut(e: KeyboardEvent): { split: Direction } | { focus: Side } | null {
+  if (isMac) {
+    if (!e.metaKey || e.ctrlKey) return null;
+    if (e.code === "KeyD" && !e.altKey) return { split: e.shiftKey ? "column" : "row" };
+    if (e.altKey && !e.shiftKey && ARROWS[e.key]) return { focus: ARROWS[e.key] };
+    return null;
+  }
+  if (!e.altKey || e.ctrlKey || e.metaKey) return null;
+  if (e.shiftKey && e.code === "Equal") return { split: "row" };
+  if (e.shiftKey && e.code === "Minus") return { split: "column" };
+  if (!e.shiftKey && ARROWS[e.key]) return { focus: ARROWS[e.key] };
+  return null;
+}
 let toastSeq = 0;
 
 export default function App() {
@@ -182,7 +221,7 @@ export default function App() {
   const openTab = useCallback(
     (c: Connection) => {
       const pane = newPane(c);
-      const tab: Tab = { id: newId(), panes: [pane], direction: "row", activePane: pane.sessionId, broadcast: false };
+      const tab: Tab = { id: newId(), panes: [pane], layout: leaf(pane.sessionId), activePane: pane.sessionId, broadcast: false };
       setTabs((t) => [...t, tab]);
       setActiveTab(tab.id);
       remember(c);
@@ -191,7 +230,7 @@ export default function App() {
   );
 
   const splitTab = useCallback(
-    (tabId: string, c: Connection, direction: "row" | "column") => {
+    (tabId: string, c: Connection, direction: Direction) => {
       const pane = newPane(c);
       setTabs((all) =>
         all.map((t) => {
@@ -200,7 +239,13 @@ export default function App() {
             notify(`A tab can hold up to ${MAX_PANES} panes.`, true);
             return t;
           }
-          return { ...t, panes: [...t.panes, pane], direction: t.panes.length === 1 ? direction : t.direction, activePane: pane.sessionId };
+          // The new pane goes right of / below the active one.
+          return {
+            ...t,
+            panes: [...t.panes, pane],
+            layout: splitPane(t.layout, t.activePane, pane.sessionId, direction),
+            activePane: pane.sessionId,
+          };
         }),
       );
       setActiveTab(tabId);
@@ -248,8 +293,9 @@ export default function App() {
           if (t.id !== tab.id) return t;
           const i = t.panes.findIndex((p) => p.sessionId === sessionId);
           const panes = t.panes.filter((p) => p.sessionId !== sessionId);
+          const layout = removePane(t.layout, sessionId) ?? leaf(panes[0].sessionId);
           const activePane = t.activePane === sessionId ? panes[Math.min(i, panes.length - 1)].sessionId : t.activePane;
-          return { ...t, panes, activePane, broadcast: panes.length > 1 && t.broadcast };
+          return { ...t, panes, layout, activePane, broadcast: panes.length > 1 && t.broadcast };
         }),
       );
       setPrompts((p) => p.filter((x) => x.sessionId !== sessionId));
@@ -262,6 +308,7 @@ export default function App() {
     setTabs((all) =>
       all.map((t) => ({
         ...t,
+        layout: renamePane(t.layout, sessionId, fresh),
         activePane: t.activePane === sessionId ? fresh : t.activePane,
         panes: t.panes.map((p) => (p.sessionId === sessionId ? { ...p, sessionId: fresh, status: "connecting" } : p)),
       })),
@@ -297,13 +344,59 @@ export default function App() {
     sendToTab(current, s.text.replace(/\r?\n/g, "\r") + (s.run ? "\r" : ""));
   };
 
-  const quickConnect = (t: QuickTarget, splitInto?: { tabId: string; direction: "row" | "column" }) => {
+  const quickConnect = (t: QuickTarget, splitInto?: { tabId: string; direction: Direction }) => {
     const c = adhocConnection(t);
     if (splitInto) splitTab(splitInto.tabId, c, splitInto.direction);
     else openTab(c);
   };
 
-  const splitWithPicker = (tabId: string, direction: "row" | "column") => setPalette({ mode: "split", tabId, direction });
+  const splitWithPicker = (tabId: string, direction: Direction) => setPalette({ mode: "split", tabId, direction });
+
+  /** Splits the active pane of `t` with the same connection. */
+  const splitSame = useCallback(
+    (t: Tab, direction: Direction) => {
+      const p = t.panes.find((x) => x.sessionId === t.activePane) ?? t.panes[0];
+      const c = connOf(p);
+      if (c) withVault(c, () => splitTab(t.id, c, direction));
+    },
+    [connOf, withVault, splitTab],
+  );
+
+  /** Dragging a divider resizes the panes on both sides; double-click evens them out. */
+  const startDividerDrag = (e: React.PointerEvent<HTMLDivElement>, tabId: string, d: Divider) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const box = handle.parentElement!.getBoundingClientRect();
+    const splitPx = d.dir === "row" ? d.split.w * box.width : d.split.h * box.height;
+    const min = MIN_PANE_PX / Math.max(1, splitPx);
+    // Capture keeps the terminal or remote desktop underneath from seeing
+    // the drag; the listeners are on the window either way.
+    try {
+      handle.setPointerCapture(e.pointerId);
+    } catch {
+      /* not a real pointer (tests) */
+    }
+    handle.classList.add("dragging");
+    document.body.classList.add(d.dir === "row" ? "resizing-col" : "resizing-row");
+    const move = (ev: PointerEvent) => {
+      const pos =
+        d.dir === "row"
+          ? ((ev.clientX - box.left) / box.width - d.split.x) / d.split.w
+          : ((ev.clientY - box.top) / box.height - d.split.y) / d.split.h;
+      setTabs((all) => all.map((t) => (t.id === tabId ? { ...t, layout: moveDivider(t.layout, d.path, d.index, pos, min) } : t)));
+    };
+    const up = () => {
+      handle.classList.remove("dragging");
+      document.body.classList.remove("resizing-col", "resizing-row");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
 
   // Keyboard shortcuts (kept off plain Ctrl+letter so terminals get those).
   useEffect(() => {
@@ -314,19 +407,37 @@ export default function App() {
         e.preventDefault();
         e.stopPropagation();
         setPalette((p) => (p ? null : { mode: "open" }));
-      } else if (mod && key === "w" && currentPane) {
+        return;
+      }
+      if (mod && key === "w" && currentPane) {
         e.preventDefault();
         closePane(currentPane.sessionId);
-      } else if (e.ctrlKey && e.key === "Tab" && tabs.length > 1) {
+        return;
+      }
+      if (e.ctrlKey && e.key === "Tab" && tabs.length > 1) {
         e.preventDefault();
         const i = tabs.findIndex((t) => t.id === activeTab);
         const n = (i + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
         setActiveTab(tabs[n].id);
+        return;
       }
+      // Split / move between panes, unless a dialog is open. In a Remote
+      // Desktop pane these keys belong to the remote computer.
+      const shortcut = paneShortcut(e);
+      if (!shortcut || !current || !currentPane || palette || dialogs.length > 0) return;
+      if (connOf(currentPane)?.protocol === "rdp") return;
+      // With no pane that way the keys go to the terminal as usual (Alt+arrows
+      // move by word in some shells).
+      const next = "focus" in shortcut ? neighbour(current.layout, current.activePane, shortcut.focus) : null;
+      if ("focus" in shortcut && !next) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if ("split" in shortcut) splitSame(current, shortcut.split);
+      else if (next) focusPane(current.id, next);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [activeTab, tabs, currentPane, closePane]);
+  }, [activeTab, tabs, current, currentPane, closePane, connOf, splitSame, palette, dialogs.length]);
 
   // ------------------------------------------------------------ tree actions
   const actions: TreeActions = {
@@ -388,12 +499,16 @@ export default function App() {
       { label: "Reconnect", onClick: () => reconnectPane(pane.sessionId) },
       { label: "Duplicate in a new tab", onClick: () => c && withVault(c, () => openTab(c)), disabled: !c },
       "separator",
-      { label: "Split right", onClick: () => c && withVault(c, () => splitTab(t.id, c, "row")), disabled: !c },
-      { label: "Split down", onClick: () => c && withVault(c, () => splitTab(t.id, c, "column")), disabled: !c },
-      { label: "Split with another connection…", onClick: () => splitWithPicker(t.id, t.panes.length > 1 ? t.direction : "row") },
+      { label: "Split right", onClick: () => splitSame(t, "row"), disabled: !c, shortcut: SHORTCUTS.splitRight },
+      { label: "Split down", onClick: () => splitSame(t, "column"), disabled: !c, shortcut: SHORTCUTS.splitDown },
+      { label: "Split right with another connection…", onClick: () => splitWithPicker(t.id, "row") },
+      { label: "Split down with another connection…", onClick: () => splitWithPicker(t.id, "column") },
     ];
     if (t.panes.length > 1) {
-      items.push({ label: t.broadcast ? "Stop typing into all panes" : "Type into all panes", onClick: () => toggleBroadcast(t.id) });
+      items.push(
+        { label: "Even out pane sizes", onClick: () => setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, layout: equalizeAll(x.layout) } : x))) },
+        { label: t.broadcast ? "Stop typing into all panes" : "Type into all panes", onClick: () => toggleBroadcast(t.id) },
+      );
     }
     items.push("separator");
     if (c && isAdhoc(c)) {
@@ -406,7 +521,9 @@ export default function App() {
     }
     items.push(
       "separator",
-      ...(t.panes.length > 1 ? [{ label: "Close pane", onClick: () => closePane(pane.sessionId) } as MenuItem] : []),
+      ...(t.panes.length > 1
+        ? [{ label: "Close pane", onClick: () => closePane(pane.sessionId), shortcut: SHORTCUTS.closePane } as MenuItem]
+        : []),
       { label: "Close tab", onClick: () => closeTab(t.id) },
       { label: "Close other tabs", onClick: () => tabs.filter((x) => x.id !== t.id).forEach((x) => closeTab(x.id)) },
     );
@@ -424,20 +541,16 @@ export default function App() {
     { label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", run: () => updateSettings((s) => ({ ...s, theme: theme === "dark" ? "light" : "dark" })) },
     ...(current
       ? [
-          { label: "Split right", hint: "same connection", run: () => tabMenuSplit(current, "row") },
-          { label: "Split down", hint: "same connection", run: () => tabMenuSplit(current, "column") },
-          { label: "Split with another connection…", run: () => splitWithPicker(current.id, current.panes.length > 1 ? current.direction : "row") },
+          { label: "Split right", hint: `same connection · ${SHORTCUTS.splitRight}`, run: () => splitSame(current, "row") },
+          { label: "Split down", hint: `same connection · ${SHORTCUTS.splitDown}`, run: () => splitSame(current, "column") },
+          { label: "Split right with another connection…", run: () => splitWithPicker(current.id, "row") },
+          { label: "Split down with another connection…", run: () => splitWithPicker(current.id, "column") },
           ...(current.panes.length > 1
             ? [{ label: current.broadcast ? "Stop typing into all panes" : "Type into all panes", run: () => toggleBroadcast(current.id) }]
             : []),
         ]
       : []),
   ];
-  function tabMenuSplit(t: Tab, direction: "row" | "column") {
-    const p = t.panes.find((x) => x.sessionId === t.activePane) ?? t.panes[0];
-    const c = connOf(p);
-    if (c) withVault(c, () => splitTab(t.id, c, direction));
-  }
 
   // ------------------------------------------------------------ render
   const dialog = dialogs[dialogs.length - 1];
@@ -558,14 +671,17 @@ export default function App() {
                 </div>
               </div>
             )}
-            {tabs.map((t) => (
-              <div
-                key={t.id}
-                className={`tab-pane split ${t.direction} panes-${Math.min(t.panes.length, 4)}` + (t.id === activeTab ? "" : " hidden")}
-              >
+            {tabs.map((t) => {
+              // Panes stay children of the tab in a fixed order and are only
+              // positioned from the layout, so splitting never remounts (and
+              // reconnects) a session.
+              const { panes: boxes, dividers } = computeLayout(t.layout);
+              return (
+              <div key={t.id} className={"tab-pane split" + (t.id === activeTab ? "" : " hidden")}>
                 {t.panes.map((p) => {
                   const c = connOf(p);
                   if (!c) return <Fragment key={p.sessionId} />;
+                  const box = boxes.find((b) => b.id === p.sessionId) ?? { x: 0, y: 0, w: 1, h: 1 };
                   const many = t.panes.length > 1;
                   const props = {
                     sessionId: p.sessionId,
@@ -581,6 +697,8 @@ export default function App() {
                     <div
                       key={p.sessionId}
                       className={"pane" + (many && t.activePane === p.sessionId ? " active" : "") + (t.broadcast && c.protocol === "ssh" ? " broadcasting" : "")}
+                      style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` }}
+                      data-session={p.sessionId}
                       onMouseDownCapture={() => focusPane(t.id, p.sessionId)}
                       onFocusCapture={() => focusPane(t.id, p.sessionId)}
                     >
@@ -598,8 +716,29 @@ export default function App() {
                     </div>
                   );
                 })}
+                {dividers.map((d) => (
+                  <div
+                    key={`${d.path.join(".")}:${d.index}`}
+                    className={`divider ${d.dir}`}
+                    role="separator"
+                    aria-orientation={d.dir === "row" ? "vertical" : "horizontal"}
+                    title="Drag to resize; double-click to even out"
+                    style={{
+                      ...(d.dir === "row"
+                        ? { left: `${d.at * 100}%`, top: `${d.from * 100}%`, height: `${d.length * 100}%` }
+                        : { top: `${d.at * 100}%`, left: `${d.from * 100}%`, width: `${d.length * 100}%` }),
+                      // Where dividers meet, the outer (longer) one is on top.
+                      zIndex: 20 - d.path.length,
+                    }}
+                    onPointerDown={(e) => startDividerDrag(e, t.id, d)}
+                    onDoubleClick={() =>
+                      setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, layout: equalize(x.layout, d.path) } : x)))
+                    }
+                  />
+                ))}
               </div>
-            ))}
+              );
+            })}
           </div>
         </main>
 

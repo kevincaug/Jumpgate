@@ -27,6 +27,32 @@ export async function session(app) {
       }
       throw new Error("timed out waiting for " + label);
     },
+    /** Real mouse drag from (x1, y1) to (x2, y2), in viewport pixels. */
+    drag: async (x1, y1, x2, y2) => {
+      const moves = Array.from({ length: 8 }, (_, i) => ({
+        type: "pointerMove",
+        duration: 30,
+        origin: "viewport",
+        x: Math.round(x1 + ((x2 - x1) * (i + 1)) / 8),
+        y: Math.round(y1 + ((y2 - y1) * (i + 1)) / 8),
+      }));
+      await wd("POST", `/session/${sid}/actions`, {
+        actions: [
+          {
+            type: "pointer",
+            id: "mouse",
+            parameters: { pointerType: "mouse" },
+            actions: [
+              { type: "pointerMove", duration: 0, origin: "viewport", x: Math.round(x1), y: Math.round(y1) },
+              { type: "pointerDown", button: 0 },
+              ...moves,
+              { type: "pointerUp", button: 0 },
+            ],
+          },
+        ],
+      });
+      await wd("DELETE", `/session/${sid}/actions`);
+    },
     close: () => wd("DELETE", `/session/${sid}`),
   };
   return s;

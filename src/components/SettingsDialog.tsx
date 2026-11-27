@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState, type ReactNode } from "react";
+import { api, errorText, type AgentKey } from "../lib/api";
 import { allSchemes, schemeById, type AppSettings, type CursorStyle, type TerminalSettings } from "../lib/settings";
 import type { Theme, ThemeMode } from "../lib/theme";
 import { importSchemes } from "../lib/schemeImport";
@@ -18,7 +19,57 @@ interface Props {
   notify: (text: string, error?: boolean) => void;
 }
 
-type Section = "appearance" | "terminal";
+type Section = "appearance" | "terminal" | "ssh";
+
+const isWindows = navigator.userAgent.includes("Windows");
+
+/** Where the agent is looked for when the path is empty, for the hint. */
+const SYSTEM_AGENT = isWindows
+  ? "Pageant and the Windows OpenSSH agent (both are asked)"
+  : "the agent in SSH_AUTH_SOCK (ssh-agent, or the macOS keychain agent)";
+
+const AGENT_PLACEHOLDER = isWindows
+  ? String.raw`Automatic, or pageant, or \\.\pipe\…`
+  : "Automatic, or a socket such as ~/.1password/agent.sock";
+
+/** Checks the agent setting by listing the agent's keys. */
+function AgentCheck({ path }: { path: string }) {
+  const [state, setState] = useState<{ busy: boolean; keys?: AgentKey[]; error?: string }>({ busy: false });
+  // A different path makes the last result stale.
+  useEffect(() => setState({ busy: false }), [path]);
+  const check = async () => {
+    setState({ busy: true });
+    try {
+      setState({ busy: false, keys: await api.sshAgentKeys(path) });
+    } catch (e) {
+      setState({ busy: false, error: errorText(e) });
+    }
+  };
+  return (
+    <div className="agent-check">
+      <button onClick={check} disabled={state.busy}>
+        {state.busy ? "Checking…" : "Check agent"}
+      </button>
+      {state.error && <p className="error-text" role="alert">{state.error}</p>}
+      {state.keys && state.keys.length === 0 && (
+        <p className="hint">The agent is running but holds no keys. Add one with ssh-add (or in Pageant).</p>
+      )}
+      {state.keys && state.keys.length > 0 && (
+        <ul className="agent-keys" aria-label="Agent keys">
+          {state.keys.map((k) => (
+            <li key={`${k.agent}-${k.fingerprint}`}>
+              <span className="mono">{k.fingerprint}</span>
+              <span>
+                {k.comment || "(no comment)"} · {k.algorithm}
+                {k.certificate ? " certificate" : ""} · {k.agent}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 type Mode = "light" | "dark";
 
 const icon = (path: ReactNode) => (
@@ -224,6 +275,7 @@ export function SettingsDialog({ settings, theme, onChange, onClose, notify }: P
           [
             ["appearance", "Appearance"],
             ["terminal", "Terminal"],
+            ["ssh", "SSH"],
           ] as [Section, string][]
         ).map(([id, label]) => (
           <button key={id} className={section === id ? "active" : ""} onClick={() => setSection(id)}>
@@ -358,6 +410,26 @@ export function SettingsDialog({ settings, theme, onChange, onClose, notify }: P
             A font size set on a connection (Edit → Terminal) still wins for that connection.
           </p>
         </>
+      )}
+
+      {section === "ssh" && (
+        <div className="form">
+          <label>SSH agent</label>
+          <input
+            type="text"
+            aria-label="SSH agent"
+            placeholder={AGENT_PLACEHOLDER}
+            value={settings.ssh.agentPath}
+            onChange={(e) => onChange({ ...settings, ssh: { ...settings.ssh, agentPath: e.target.value } })}
+          />
+          <span />
+          <span className="hint">
+            Connections try the agent's keys after their own key or password (Edit → Terminal → SSH agent). Left empty,
+            that is {SYSTEM_AGENT}. Set a path for agents such as 1Password, Secretive or Bitwarden.
+          </span>
+          <span />
+          <AgentCheck path={settings.ssh.agentPath} />
+        </div>
       )}
     </Modal>
   );

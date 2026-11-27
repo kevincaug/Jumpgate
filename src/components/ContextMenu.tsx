@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-export type MenuItem = { label: string; onClick: () => void; disabled?: boolean; danger?: boolean } | "separator";
+export type MenuItem =
+  | { label: string; onClick: () => void; disabled?: boolean; danger?: boolean; /** Keyboard shortcut to show. */ shortcut?: string }
+  | "separator";
 
 export interface MenuState {
   x: number;
@@ -54,6 +56,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
             }}
           >
             {item.label}
+            {item.shortcut && <kbd className="shortcut">{item.shortcut}</kbd>}
           </button>
         ),
       )}

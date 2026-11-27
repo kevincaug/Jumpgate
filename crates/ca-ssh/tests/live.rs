@@ -5,6 +5,9 @@
 //! CA_SSH_TEST_KEY    path to an unencrypted private key authorized for the user
 //! CA_SSH_TEST_ENC_KEY path to a key encrypted with the passphrase "keypass"
 //! CA_SSH_TEST_KBD_PORT (optional) sshd allowing keyboard-interactive only
+//! CA_SSH_TEST_RSA_KEY (optional) an authorized RSA key, for the SSH agent test
+//!
+//! The agent tests also need OpenSSH's `ssh-agent` and `ssh-add`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -90,6 +93,7 @@ fn hop(e: &Env, host: &str, auth: Vec<Auth>, allow_prompt: bool) -> HopSpec {
         auth,
         allow_prompt,
         keepalive_secs: 0,
+        forward_agent: None,
     }
 }
 
@@ -98,8 +102,13 @@ fn kh(dir: &tempfile::TempDir) -> Arc<KnownHosts> {
 }
 
 async fn run_echo(conn: &SshConnection) -> String {
+    run_command(conn, "echo marker-$((40+2))").await
+}
+
+/// Runs `cmd` in a login shell and returns everything the shell printed.
+async fn run_command(conn: &SshConnection, cmd: &str) -> String {
     let (w, mut r) = open_shell(conn, "xterm-256color", 80, 24, None).await.unwrap();
-    w.write(b"echo marker-$((40+2)); exit\n".to_vec()).await.unwrap();
+    w.write(format!("{cmd}; exit\n").into_bytes()).await.unwrap();
     let mut out = Vec::new();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, r.next()).await {
@@ -255,6 +264,133 @@ async fn key_logins_including_encrypted_key_prompt() {
     assert!(run_echo(&conn).await.contains("marker-42"));
     assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 1);
     assert_eq!(*ui.accepted.lock().unwrap(), [(0, SecretKind::KeyPassphrase, "keypass".to_string())]);
+}
+
+/// A private ssh-agent for one test, killed on drop.
+struct TestAgent {
+    child: std::process::Child,
+    socket: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl TestAgent {
+    /// `None` when OpenSSH's ssh-agent is not installed.
+    fn start(keys: &[&str]) -> Option<Self> {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("agent.sock");
+        let child = std::process::Command::new("ssh-agent")
+            .arg("-D")
+            .arg("-a")
+            .arg(&socket)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let agent = Self { child, socket, _dir: dir };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !agent.socket.exists() {
+            assert!(std::time::Instant::now() < deadline, "ssh-agent did not start");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // ssh-add reads passphrases through SSH_ASKPASS: the encrypted test
+        // key's is "keypass".
+        let askpass = agent._dir.path().join("askpass.sh");
+        std::fs::write(&askpass, "#!/bin/sh\necho keypass\n").unwrap();
+        std::fs::set_permissions(&askpass, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        for key in keys {
+            let status = std::process::Command::new("ssh-add")
+                .arg(key)
+                .env("SSH_AUTH_SOCK", &agent.socket)
+                .env("SSH_ASKPASS", &askpass)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env("DISPLAY", ":0")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "ssh-add {key}");
+        }
+        Some(agent)
+    }
+
+    fn location(&self) -> ca_ssh::agent::AgentLocation {
+        ca_ssh::agent::AgentLocation::Path(self.socket.clone())
+    }
+}
+
+impl Drop for TestAgent {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[tokio::test]
+async fn agent_login_and_forwarding() {
+    let Some(e) = env() else { return };
+    let Some(agent) = TestAgent::start(&[&e.key]) else { return };
+    let keys = ca_ssh::agent::list_keys(&agent.location()).await.unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys[0].fingerprint.starts_with("SHA256:"));
+
+    // Logs in with the agent's key alone; no prompts allowed.
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Arc::new(TestUi::default());
+    let spec = HopSpec {
+        forward_agent: Some(agent.location()),
+        ..hop(&e, "127.0.0.1", vec![Auth::Agent(agent.location())], false)
+    };
+    let conn = SshConnection::connect(vec![spec], kh(&dir), ui.clone()).await.unwrap();
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 0);
+    // With forwarding, the server sees the same key.
+    let out = run_command(&conn, "ssh-add -l").await;
+    assert!(out.contains(&keys[0].fingerprint), "{out}");
+
+    // Without forwarding the server has no agent.
+    let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", vec![Auth::Agent(agent.location())], false)], kh(&dir), ui)
+        .await
+        .unwrap();
+    let out = run_command(&conn, "ssh-add -l; echo status=$?").await;
+    assert!(!out.contains(&keys[0].fingerprint) && out.contains("status=2"), "{out}");
+
+    // RSA keys are signed with rsa-sha2 (OpenSSH no longer accepts ssh-rsa).
+    let Ok(rsa) = std::env::var("CA_SSH_TEST_RSA_KEY") else { return };
+    let agent = TestAgent::start(&[&rsa]).unwrap();
+    let ui = Arc::new(TestUi::default());
+    let spec = hop(&e, "127.0.0.1", vec![Auth::Agent(agent.location())], false);
+    let conn = SshConnection::connect(vec![spec], kh(&dir), ui).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
+}
+
+#[tokio::test]
+async fn encrypted_key_file_is_used_through_the_agent() {
+    let Some(e) = env() else { return };
+    let Some(agent) = TestAgent::start(&[&e.enc_key]) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // The passphrase prompt would be answered with "cancel": it must not come.
+    let ui = Arc::new(TestUi::default());
+    let auth = vec![Auth::KeyFile { path: e.enc_key.clone().into(), passphrase: None }, Auth::Agent(agent.location())];
+    let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", auth, true)], kh(&dir), ui.clone()).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
+    assert_eq!(ui.secret_prompts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn empty_or_missing_agent_falls_back_to_password() {
+    let Some(e) = env() else { return };
+    let Some(agent) = TestAgent::start(&[]) else { return };
+    assert!(ca_ssh::agent::list_keys(&agent.location()).await.unwrap().is_empty());
+    let missing = ca_ssh::agent::AgentLocation::Path("/nonexistent/agent.sock".into());
+    assert!(ca_ssh::agent::list_keys(&missing).await.is_err());
+
+    let dir = tempfile::tempdir().unwrap();
+    let auth = vec![
+        Auth::Agent(missing),
+        Auth::Agent(agent.location()),
+        Auth::Password(Zeroizing::new(e.password.clone())),
+    ];
+    let ui = Arc::new(TestUi::default());
+    let conn = SshConnection::connect(vec![hop(&e, "127.0.0.1", auth, false)], kh(&dir), ui).await.unwrap();
+    assert!(run_echo(&conn).await.contains("marker-42"));
 }
 
 #[tokio::test]

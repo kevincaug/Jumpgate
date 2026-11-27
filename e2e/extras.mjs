@@ -12,7 +12,7 @@ const inv = (cmd, args = {}) =>
 const docNow = async () => JSON.parse(await inv("doc_load"));
 const modalText = `return document.querySelector('.modal')?.textContent ?? ''`;
 const clickButton = (scope, text) =>
-  s.exec(`const b=[...document.querySelectorAll(arguments[0] + ' button')].find(b=>b.textContent.trim()===arguments[1]); if(!b) throw new Error('no button '+arguments[1]); b.click()`, [scope, text]);
+  s.exec(`const b=[...document.querySelectorAll(arguments[0] + ' button')].find(b=>(b.textContent.trim()===arguments[1] || (b.firstChild?.textContent ?? '').trim()===arguments[1])); if(!b) throw new Error('no button '+arguments[1]); b.click()`, [scope, text]);
 const rowOf = (label, scope = ".sidebar") =>
   `[...document.querySelectorAll('${scope} .tree-row')].find(e=>e.querySelector('.label')?.textContent===${JSON.stringify(label)})`;
 const contextMenu = async (selectorExpr, item) => {

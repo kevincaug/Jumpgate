@@ -197,6 +197,26 @@ export function ConnectionEditor({ doc, initial, isNew, onSave, onCancel, onMana
             placeholder="optional command, e.g. sudo -i"
             onChange={(e) => setSsh({ startupCommand: e.target.value || null })}
           />
+          <label>SSH agent</label>
+          <label className="check">
+            <input type="checkbox" checked={c.ssh.useAgent} onChange={(e) => setSsh({ useAgent: e.target.checked })} />
+            Log in with the agent's keys (ssh-agent, Pageant)
+          </label>
+          <span />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={c.ssh.forwardAgent}
+              onChange={(e) => setSsh({ forwardAgent: e.target.checked })}
+            />
+            Forward the agent to the server (ssh -A)
+          </label>
+          <span />
+          <span className="hint">
+            {c.ssh.forwardAgent
+              ? "Lets git or ssh on the server use your keys. Only for servers you trust: whoever controls the server can use your keys while you are connected."
+              : "The agent's keys are tried after this connection's own key or password. Choose the agent in Settings → SSH."}
+          </span>
         </div>
       )}
 

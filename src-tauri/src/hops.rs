@@ -6,19 +6,21 @@ use std::path::PathBuf;
 use anyhow::{anyhow, Result};
 use ca_core::vault::Vault;
 use ca_core::{Connection, CredentialKind, Document, Protocol};
+use ca_ssh::agent::AgentLocation;
 use ca_ssh::{Auth, HopSpec};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 /// The SSH hops needed to reach `target_id`: its gateways, plus the target
-/// itself when it is an SSH connection.
-pub fn hops_for(doc: &Document, vault: Option<&Vault>, target_id: Uuid) -> Result<Vec<HopSpec>> {
+/// itself when it is an SSH connection. `agent` is where to find the SSH
+/// agent, for connections that use it.
+pub fn hops_for(doc: &Document, vault: Option<&Vault>, target_id: Uuid, agent: &AgentLocation) -> Result<Vec<HopSpec>> {
     let target = doc.connection(target_id).ok_or_else(|| anyhow!("connection not found"))?;
     let mut chain = doc.gateway_chain(target_id)?;
     if target.protocol == Protocol::Ssh {
         chain.push(target);
     }
-    Ok(chain.into_iter().map(|c| hop_for(doc, vault, c)).collect())
+    Ok(chain.into_iter().map(|c| hop_for(doc, vault, c, agent)).collect())
 }
 
 /// The credential a typed secret can be saved to.
@@ -69,7 +71,7 @@ pub fn effective_username(doc: &Document, conn: &Connection) -> Option<String> {
         .filter(|u| !u.trim().is_empty())
 }
 
-fn hop_for(doc: &Document, vault: Option<&Vault>, conn: &Connection) -> HopSpec {
+fn hop_for(doc: &Document, vault: Option<&Vault>, conn: &Connection, agent: &AgentLocation) -> HopSpec {
     let mut auth = Vec::new();
     if let Some(cred) = conn.credential_id.and_then(|id| doc.credential(id)) {
         let secret = vault.and_then(|v| v.get(cred.id));
@@ -86,6 +88,11 @@ fn hop_for(doc: &Document, vault: Option<&Vault>, conn: &Connection) -> HopSpec 
             auth.push(Auth::Password(Zeroizing::new(pw)));
         }
     }
+    // After the stored password: an agent full of keys can use up the
+    // server's limit on attempts (MaxAuthTries) before the password is tried.
+    if conn.ssh.use_agent {
+        auth.push(Auth::Agent(agent.clone()));
+    }
     HopSpec {
         label: if conn.name.trim().is_empty() { conn.host.clone() } else { conn.name.clone() },
         host: conn.host.trim().to_string(),
@@ -95,6 +102,7 @@ fn hop_for(doc: &Document, vault: Option<&Vault>, conn: &Connection) -> HopSpec 
         auth,
         allow_prompt: true,
         keepalive_secs: conn.ssh.keepalive_secs,
+        forward_agent: conn.ssh.forward_agent.then(|| agent.clone()),
     }
 }
 

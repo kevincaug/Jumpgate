@@ -73,7 +73,8 @@ pub async fn rdp_open(
         if conn.protocol != Protocol::Rdp {
             bail_cmd!("not an RDP connection");
         }
-        let hops = hops_for(&doc, vault.as_ref(), connection_id)?;
+        let agent = state.settings.lock().unwrap().ssh.agent_location();
+        let hops = hops_for(&doc, vault.as_ref(), connection_id, &agent)?;
         let username = effective_username(&doc, &conn);
         let password = conn
             .credential_id

@@ -140,6 +140,13 @@ pub fn import_text(text: &str, out: &mut Imported) {
             c.credential_id = Some(out.key_credential(user.as_deref().unwrap_or(""), &key));
         }
         c.username = user;
+        c.ssh.forward_agent = first("forwardagent").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        // IdentitiesOnly needs nothing: a connection's own key is always
+        // tried before the agent's other keys.
+        c.ssh.use_agent = !first("identityagent").is_some_and(|v| v.eq_ignore_ascii_case("none"));
+        if first("identityagent").is_some_and(|v| !v.eq_ignore_ascii_case("none") && !v.eq_ignore_ascii_case("SSH_AUTH_SOCK")) {
+            out.warnings.push(format!("{alias}: IdentityAgent is not per connection here; set the agent in Settings → SSH"));
+        }
         for (k, kind) in [("localforward", TunnelKind::Local), ("remoteforward", TunnelKind::Remote), ("dynamicforward", TunnelKind::Dynamic)] {
             for spec in o.get(k).into_iter().flatten() {
                 match parse_forward(kind, spec) {
@@ -248,6 +255,10 @@ Host db-1
 Host web
     HostName web.internal
     ProxyJump admin@jump.example.com:2200,bastion
+    ForwardAgent yes
+
+Host vault
+    IdentityAgent none
 
 Host *
     User fallback
@@ -287,6 +298,11 @@ Host *
         assert_eq!(get("bastion").gateway_id, None);
         assert_eq!(get("db-1").gateway_id, Some(get("bastion").id));
         assert!(!out.connections.iter().any(|c| c.name.contains('*')));
+
+        // Agent options.
+        assert!(web.ssh.forward_agent && web.ssh.use_agent);
+        assert!(!bastion.ssh.forward_agent && bastion.ssh.use_agent);
+        assert!(!get("vault").ssh.use_agent);
     }
 
     #[test]

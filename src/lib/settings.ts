@@ -20,9 +20,15 @@ export interface TerminalSettings {
   logDir: string | null;
 }
 
+export interface SshPrefs {
+  /** Agent socket / named pipe, or "pageant" (Windows). Empty: the system's agent. */
+  agentPath: string;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   terminal: TerminalSettings;
+  ssh: SshPrefs;
   /** Recently opened connection ids, newest first. */
   recent: string[];
 }
@@ -43,7 +49,12 @@ export const DEFAULT_TERMINAL: TerminalSettings = {
   logDir: null,
 };
 
-export const DEFAULT_SETTINGS: AppSettings = { theme: "system", terminal: DEFAULT_TERMINAL, recent: [] };
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: "system",
+  terminal: DEFAULT_TERMINAL,
+  ssh: { agentPath: "" },
+  recent: [],
+};
 
 const clamp = (v: unknown, lo: number, hi: number, dflt: number) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
@@ -66,6 +77,7 @@ function normalizeScheme(raw: unknown): TermScheme | null {
 export function normalizeSettings(raw: unknown): AppSettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const t = (r.terminal && typeof r.terminal === "object" ? r.terminal : {}) as Record<string, unknown>;
+  const ssh = (r.ssh && typeof r.ssh === "object" ? r.ssh : {}) as Record<string, unknown>;
   const customSchemes = (Array.isArray(t.customSchemes) ? t.customSchemes : [])
     .map(normalizeScheme)
     .filter((s): s is TermScheme => s !== null && !BUILTIN_SCHEMES.some((b) => b.id === s.id));
@@ -84,6 +96,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
       customSchemes,
       logDir: typeof t.logDir === "string" && t.logDir.trim() ? t.logDir.trim() : null,
     },
+    ssh: { agentPath: typeof ssh.agentPath === "string" ? ssh.agentPath.trim() : "" },
     recent: (Array.isArray(r.recent) ? r.recent : [])
       .filter((x): x is string => typeof x === "string")
       .filter((x, i, a) => a.indexOf(x) === i)

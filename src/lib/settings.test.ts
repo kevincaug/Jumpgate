@@ -7,6 +7,11 @@ describe("settings", () => {
     expect(normalizeSettings({ theme: "purple", terminal: "nope" })).toEqual(DEFAULT_SETTINGS);
   });
 
+  it("keeps the SSH agent path", () => {
+    expect(normalizeSettings({ ssh: { agentPath: " ~/.1password/agent.sock " } }).ssh.agentPath).toBe("~/.1password/agent.sock");
+    expect(normalizeSettings({ ssh: { agentPath: 42 } }).ssh.agentPath).toBe("");
+  });
+
   it("clamps numbers and validates schemes", () => {
     const s = normalizeSettings({
       theme: "dark",

@@ -26,6 +26,15 @@ export interface Progress {
   total: number;
 }
 
+export interface AgentKey {
+  algorithm: string;
+  fingerprint: string;
+  comment: string;
+  /** Which agent holds it ("ssh-agent", "Pageant", …). */
+  agent: string;
+  certificate: boolean;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   docLoad: () => invoke<Document>("doc_load"),
@@ -67,6 +76,8 @@ export const api = {
   sshInput: (sessionId: string, data: string) => invoke<void>("ssh_input", { sessionId, data }),
   sshResize: (sessionId: string, cols: number, rows: number) => invoke<void>("ssh_resize", { sessionId, cols, rows }),
   sessionClose: (sessionId: string) => invoke<void>("session_close", { sessionId }),
+  /** Keys offered by the SSH agent at `path` (empty: the system's agent). */
+  sshAgentKeys: (path: string) => invoke<AgentKey[]>("ssh_agent_keys", { path }),
   tunnelList: (sessionId: string) => invoke<TunnelStatus[]>("tunnel_list", { sessionId }),
   tunnelSet: (sessionId: string, tunnelId: string, active: boolean) =>
     invoke<void>("tunnel_set", { sessionId, tunnelId, active }),

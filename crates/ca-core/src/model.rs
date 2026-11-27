@@ -193,6 +193,12 @@ pub struct SshSettings {
     pub tunnels: Vec<Tunnel>,
     /// Terminal colour scheme for this connection, overriding the app setting.
     pub scheme: Option<String>,
+    /// Try the keys of the SSH agent / Pageant (after a stored key or password).
+    pub use_agent: bool,
+    /// Let the server use the local agent (`ssh -A`), e.g. for git or a
+    /// further hop. Off by default: whoever controls the server can then use
+    /// your keys while you are connected.
+    pub forward_agent: bool,
 }
 
 impl Default for SshSettings {
@@ -204,6 +210,8 @@ impl Default for SshSettings {
             font_size: None,
             tunnels: Vec::new(),
             scheme: None,
+            use_agent: true,
+            forward_agent: false,
         }
     }
 }

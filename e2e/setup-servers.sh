@@ -19,8 +19,9 @@ cd "$WORK/sshd"
 [ -f host_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f host_ed25519
 [ -f client_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f client_ed25519
 [ -f client_enc ] || ssh-keygen -q -t ed25519 -N 'keypass' -f client_enc
+[ -f client_rsa ] || ssh-keygen -q -t rsa -b 3072 -N '' -f client_rsa
 install -d -m 700 -o tester -g tester /home/tester/.ssh
-cat client_ed25519.pub client_enc.pub > /home/tester/.ssh/authorized_keys
+cat client_ed25519.pub client_enc.pub client_rsa.pub > /home/tester/.ssh/authorized_keys
 chown tester:tester /home/tester/.ssh/authorized_keys && chmod 600 /home/tester/.ssh/authorized_keys
 cat > sshd_config <<CFG
 Port 2222

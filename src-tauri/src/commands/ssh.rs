@@ -35,7 +35,8 @@ pub async fn ssh_open(
     let (hops, settings, targets) = {
         let doc = with_adhoc(&state.doc.lock().unwrap(), adhoc.as_ref());
         let vault = state.vault.lock().unwrap();
-        let hops = hops_for(&doc, vault.as_ref(), connection_id)?;
+        let agent = state.settings.lock().unwrap().ssh.agent_location();
+        let hops = hops_for(&doc, vault.as_ref(), connection_id, &agent)?;
         let conn = doc.connection(connection_id).cloned().ok_or_else(|| anyhow::anyhow!("connection not found"))?;
         (hops, conn.ssh, mark_unsaved(hop_infos(&doc, connection_id), adhoc.as_ref()))
     };
@@ -283,4 +284,15 @@ pub async fn tunnel_set(state: State<'_, AppState>, session_id: String, tunnel_i
         }
     }
     Ok(())
+}
+
+/// The keys the SSH agent offers, for checking the agent setting. `path` is
+/// the agent path as typed in Settings (empty: the system's agent).
+#[tauri::command]
+pub async fn ssh_agent_keys(path: String) -> CmdResult<Vec<ca_ssh::agent::AgentKey>> {
+    let location = crate::settings::SshPrefs { agent_path: path }.agent_location();
+    match ca_ssh::agent::list_keys(&location).await {
+        Ok(keys) => Ok(keys),
+        Err(e) => bail_cmd!("{e}"),
+    }
 }

@@ -6,6 +6,7 @@
 //!   user's `~/.ssh/known_hosts` for keys that OpenSSH already trusts.
 //! * [`shell`]: interactive PTY shells for terminal tabs.
 
+pub mod agent;
 pub mod client;
 pub mod forward;
 pub mod known_hosts;

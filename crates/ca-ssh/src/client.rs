@@ -8,6 +8,7 @@ use russh::keys::{self, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificat
 use russh::{MethodKind, MethodSet};
 use zeroize::Zeroizing;
 
+use crate::agent::{self, AgentLocation};
 use crate::known_hosts::{fingerprint, HostKeyStatus, KnownHosts};
 use crate::{HostKeyPrompt, KbdPrompt, KbdPromptField};
 
@@ -76,6 +77,8 @@ pub enum Auth {
     /// Key text (OpenSSH, PEM or PuTTY .ppk).
     PrivateKey { text: Zeroizing<String>, passphrase: Option<Zeroizing<String>> },
     KeyFile { path: PathBuf, passphrase: Option<Zeroizing<String>> },
+    /// Every key the SSH agent(s) at this location offer.
+    Agent(AgentLocation),
 }
 
 /// One server in a connection chain.
@@ -89,6 +92,9 @@ pub struct HopSpec {
     /// Ask the user for a password / one-time code if stored methods fail.
     pub allow_prompt: bool,
     pub keepalive_secs: u32,
+    /// Forward this agent to the server (`ssh -A`). Only used on the last
+    /// hop, the target.
+    pub forward_agent: Option<AgentLocation>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -115,6 +121,9 @@ pub struct ClientHandler {
     known_hosts: Arc<KnownHosts>,
     ui: Arc<dyn Interaction>,
     pub(crate) forwards: crate::forward::RemoteForwards,
+    /// Set when agent forwarding was asked for; agent channels the server
+    /// opens are refused otherwise.
+    forward_agent: Option<AgentLocation>,
 }
 
 impl client::Handler for ClientHandler {
@@ -161,6 +170,31 @@ impl client::Handler for ClientHandler {
         self.forwards.dispatch(channel, connected_address, connected_port);
         Ok(())
     }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Dropping `reply` refuses the channel.
+        let Some(location) = self.forward_agent.clone() else {
+            tracing::warn!("{} opened an agent channel without agent forwarding", self.label);
+            return Ok(());
+        };
+        let Some(mut local) = agent::stream_for_forwarding(&location).await else {
+            tracing::warn!("agent forwarding: no SSH agent is running");
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            let mut remote = channel.into_stream();
+            if let Err(e) = tokio::io::copy_bidirectional(&mut remote, &mut local).await {
+                tracing::debug!("agent forwarding channel ended: {e}");
+            }
+        });
+        Ok(())
+    }
 }
 
 /// An authenticated SSH connection, possibly reached through jump hosts.
@@ -169,6 +203,7 @@ pub struct SshConnection {
     hops: Vec<Handle<ClientHandler>>,
     forwards: crate::forward::RemoteForwards,
     label: String,
+    forward_agent: bool,
 }
 
 impl SshConnection {
@@ -182,7 +217,11 @@ impl SshConnection {
         let mut handles: Vec<Handle<ClientHandler>> = Vec::with_capacity(hops.len());
         let mut forwards = crate::forward::RemoteForwards::default();
         let mut label = String::new();
+        let last = hops.len().saturating_sub(1);
+        let mut forward_agent = false;
         for (index, hop) in hops.into_iter().enumerate() {
+            let agent_for_hop = if index == last { hop.forward_agent.clone() } else { None };
+            forward_agent = agent_for_hop.is_some();
             let config = Arc::new(client::Config {
                 inactivity_timeout: None,
                 keepalive_interval: (hop.keepalive_secs > 0).then(|| Duration::from_secs(hop.keepalive_secs.into())),
@@ -198,6 +237,7 @@ impl SshConnection {
                 known_hosts: known_hosts.clone(),
                 ui: ui.clone(),
                 forwards: forwards.clone(),
+                forward_agent: agent_for_hop,
             };
             let mut handle = match handles.last() {
                 None => {
@@ -226,7 +266,7 @@ impl SshConnection {
             label = hop.label.clone();
             handles.push(handle);
         }
-        Ok(Self { hops: handles, forwards, label })
+        Ok(Self { hops: handles, forwards, label, forward_agent })
     }
 
     /// The handle of the target server (the last hop).
@@ -236,6 +276,11 @@ impl SshConnection {
 
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    /// Whether sessions on the target should ask for agent forwarding.
+    pub fn forwards_agent(&self) -> bool {
+        self.forward_agent
     }
 
     pub fn is_closed(&self) -> bool {
@@ -320,6 +365,10 @@ async fn authenticate_as(
         methods = None;
     }
 
+    let agent = hop.auth.iter().find_map(|a| match a {
+        Auth::Agent(location) => Some(location),
+        _ => None,
+    });
     let mut stored_password: Option<Zeroizing<String>> = None;
     for auth in &hop.auth {
         let result = match auth {
@@ -334,8 +383,12 @@ async fn authenticate_as(
                 if !allows(&methods, MethodKind::PublicKey) {
                     continue;
                 }
-                let key = decode_key(text, passphrase.as_deref().map(|s| s.as_str()), hop, index, ui).await?;
-                try_key(h, user, key).await?
+                if let Some(result) = try_agent_copy(h, user, agent, text, passphrase.is_some()).await? {
+                    result
+                } else {
+                    let key = decode_key(text, passphrase.as_deref().map(|s| s.as_str()), hop, index, ui).await?;
+                    try_key(h, user, key).await?
+                }
             }
             Auth::KeyFile { path, passphrase } => {
                 if !allows(&methods, MethodKind::PublicKey) {
@@ -344,8 +397,21 @@ async fn authenticate_as(
                 let text = Zeroizing::new(
                     std::fs::read_to_string(path).map_err(|e| SshError::BadKey(format!("{}: {e}", path.display())))?,
                 );
-                let key = decode_key(&text, passphrase.as_deref().map(|s| s.as_str()), hop, index, ui).await?;
-                try_key(h, user, key).await?
+                if let Some(result) = try_agent_copy(h, user, agent, &text, passphrase.is_some()).await? {
+                    result
+                } else {
+                    let key = decode_key(&text, passphrase.as_deref().map(|s| s.as_str()), hop, index, ui).await?;
+                    try_key(h, user, key).await?
+                }
+            }
+            Auth::Agent(location) => {
+                if !allows(&methods, MethodKind::PublicKey) {
+                    continue;
+                }
+                match try_agent(h, user, location, None).await? {
+                    Some(result) => result,
+                    None => continue,
+                }
             }
         };
         match result {
@@ -412,6 +478,73 @@ async fn try_key(
 ) -> Result<russh::client::AuthResult, SshError> {
     let hash = h.best_supported_rsa_hash().await?.flatten();
     Ok(h.authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await?)
+}
+
+/// Like OpenSSH: an encrypted key whose passphrase isn't stored is used
+/// through the agent when the agent holds it (unlocked), instead of asking
+/// for the passphrase. `None` when that doesn't apply.
+async fn try_agent_copy(
+    h: &mut Handle<ClientHandler>,
+    user: &str,
+    agent: Option<&AgentLocation>,
+    key_text: &str,
+    have_passphrase: bool,
+) -> Result<Option<russh::client::AuthResult>, SshError> {
+    let Some(location) = agent.filter(|_| !have_passphrase) else { return Ok(None) };
+    let Some(public) = keys::ssh_key::PrivateKey::from_openssh(key_text)
+        .ok()
+        .filter(|k| k.is_encrypted())
+        .map(|k| k.public_key().clone())
+    else {
+        return Ok(None);
+    };
+    try_agent(h, user, location, Some(&public)).await
+}
+
+/// Offers each key of the agent(s) in turn, or only `only` when given.
+/// `None` when no agent offered a (matching) key.
+async fn try_agent(
+    h: &mut Handle<ClientHandler>,
+    user: &str,
+    location: &AgentLocation,
+    only: Option<&keys::PublicKey>,
+) -> Result<Option<russh::client::AuthResult>, SshError> {
+    use russh::keys::agent::AgentIdentity;
+    use russh::AgentAuthError;
+
+    let (mut agents, errors) = agent::connect(location).await;
+    for e in errors {
+        tracing::warn!("SSH agent: {e}");
+    }
+    let mut rsa_hash = None;
+    let mut last = None;
+    for a in &mut agents {
+        for identity in a.identities.clone() {
+            if only.is_some_and(|k| k.key_data() != identity.public_key().key_data()) {
+                continue;
+            }
+            let is_rsa = identity.public_key().algorithm().is_rsa();
+            if is_rsa && rsa_hash.is_none() {
+                rsa_hash = Some(h.best_supported_rsa_hash().await?.flatten());
+            }
+            let hash = if is_rsa { rsa_hash.flatten() } else { None };
+            let result = match identity {
+                AgentIdentity::PublicKey { key, .. } => h.authenticate_publickey_with(user, key, hash, &mut a.client).await,
+                AgentIdentity::Certificate { certificate, .. } => {
+                    h.authenticate_certificate_with(user, certificate, hash, &mut a.client).await
+                }
+            };
+            match result {
+                Ok(r @ russh::client::AuthResult::Success) => return Ok(Some(r)),
+                Ok(r) => last = Some(r),
+                Err(AgentAuthError::Send(_)) => return Err(SshError::Russh(russh::Error::SendError)),
+                // The agent refused to sign (locked, or the user said no in a
+                // confirmation dialog): try the next key.
+                Err(AgentAuthError::Key(e)) => tracing::warn!("the SSH agent ({}) did not sign: {e}", a.name),
+            }
+        }
+    }
+    Ok(last)
 }
 
 async fn decode_key(

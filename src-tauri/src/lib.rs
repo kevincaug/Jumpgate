@@ -55,6 +55,7 @@ pub fn run() {
             ssh::session_log_start,
             ssh::session_log_stop,
             ssh::read_text_file,
+            ssh::ssh_agent_keys,
             import::import_preview,
             import::import_apply,
             import::default_ssh_config,

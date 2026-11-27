@@ -32,6 +32,10 @@ export interface SshSettings {
   tunnels: Tunnel[];
   /** Terminal colour scheme for this connection (overrides the app setting). */
   scheme?: string | null;
+  /** Try the SSH agent's / Pageant's keys. */
+  useAgent: boolean;
+  /** Forward the agent to the server (ssh -A). */
+  forwardAgent: boolean;
 }
 
 export interface RdpSettings {
@@ -197,7 +201,16 @@ export function newConnection(protocol: Protocol, parentId: string | null): Conn
     credentialId: null,
     gatewayId: null,
     notes: "",
-    ssh: { term: "xterm-256color", keepaliveSecs: 30, startupCommand: null, fontSize: null, tunnels: [], scheme: null },
+    ssh: {
+      term: "xterm-256color",
+      keepaliveSecs: 30,
+      startupCommand: null,
+      fontSize: null,
+      tunnels: [],
+      scheme: null,
+      useAgent: true,
+      forwardAgent: false,
+    },
     rdp: { domain: null, width: null, height: null, resizeMode: "resize", clipboard: true, ignoreCertificate: false },
   };
 }
