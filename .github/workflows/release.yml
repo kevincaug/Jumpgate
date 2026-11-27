@@ -82,6 +82,22 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # The app only accepts an update whose signature names its version
+      # (requireSignedVersion), so a tampered latest.json can't offer an older
+      # release under a newer number. Re-signing makes that independent of
+      # what the bundler records.
+      - name: Bind the update signatures to the version
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for f in target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz \
+                   target/release/bundle/nsis/*-setup.exe target/release/bundle/msi/*.msi; do
+            npx tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$f"
+          done
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.name }}
@@ -93,8 +109,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     env:
-      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
       TAG: ${{ github.ref_name }}
+    # The releases token is given only to the steps that run `gh release`.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -134,6 +150,8 @@ jobs:
             "https://github.com/$RELEASES_REPO/releases/download/$TAG" notes.md > latest.json
           cat latest.json
       - name: Create the draft release and upload the files
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
@@ -147,4 +165,6 @@ jobs:
                  --title "ConnectAggregator $VERSION" --notes-file notes.md
           gh release upload "$TAG" release/* latest.json --repo "$RELEASES_REPO" --clobber
       - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: gh release edit "$TAG" --repo "$RELEASES_REPO" --draft=false --latest

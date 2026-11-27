@@ -37,4 +37,22 @@ describe("release workflow", () => {
     const conf = JSON.parse(readFileSync(new URL("../src-tauri/tauri.release.conf.json", import.meta.url), "utf8"));
     expect(conf.bundle.resources).toEqual({ "THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt", "../LICENSE": "LICENSE.txt" });
   });
+
+  it("binds every update's signature to the release version after building", () => {
+    const build = yml.slice(yml.indexOf("\n  build:"), yml.indexOf("\n  publish:"));
+    const step = build.slice(build.indexOf("- name: Bind the update signatures to the version"));
+    expect(build.indexOf("npm run tauri build")).toBeLessThan(build.indexOf("- name: Bind the update signatures to the version"));
+    expect(step).toContain('tauri signer sign --app-version "${GITHUB_REF_NAME#v}"');
+    expect(step).toContain("TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}");
+  });
+
+  it("gives the releases token only to the steps that publish", () => {
+    const steps = publish.split(/\n      - /).slice(1);
+    expect(publish.slice(0, publish.indexOf("steps:"))).not.toContain("RELEASES_TOKEN");
+    const publishing = steps.filter((st) => /\bgh release\b/.test(st));
+    expect(publishing.length).toBeGreaterThan(0);
+    for (const st of steps) {
+      expect(st.includes("GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}"), st.split("\n")[0]).toBe(publishing.includes(st));
+    }
+  });
 });

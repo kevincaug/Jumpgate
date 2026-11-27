@@ -43,6 +43,7 @@
       "endpoints": [
         "https://github.com/kevincaug/ConnectAggregator-releases/releases/latest/download/latest.json"
       ],
+      "requireSignedVersion": true,
       "windows": {
         "installMode": "passive"
       }

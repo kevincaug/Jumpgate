@@ -25,12 +25,15 @@ const minisignLines = (base64Text) => Buffer.from(base64Text.trim(), "base64").t
 
 /**
  * Checks a minisign signature as made by `tauri signer` (the updater's own
- * check): the key id must be the public key's, and the Ed25519 signature
- * must match the file (prehashed with BLAKE2b-512 for "ED" signatures).
- * Throws with the reason when it doesn't.
+ * check): the key id must be the public key's, the Ed25519 signature must
+ * match the file (prehashed with BLAKE2b-512 for "ED" signatures), and the
+ * trusted comment must carry its own valid signature. With `version`, the
+ * signature must also be bound to that app version (`--app-version`), as
+ * the app requires (`requireSignedVersion`). Throws with the reason.
  */
-export function verifySignature(file, sigText, pubkeyText) {
-  const sig = Buffer.from(minisignLines(sigText)[1], "base64");
+export function verifySignature(file, sigText, pubkeyText, version) {
+  const lines = minisignLines(sigText);
+  const sig = Buffer.from(lines[1], "base64");
   const pub = Buffer.from(minisignLines(pubkeyText)[1], "base64");
   if (sig.length !== 74 || pub.length !== 42) throw new Error("not a minisign signature or public key");
   if (!sig.subarray(2, 10).equals(pub.subarray(2, 10))) {
@@ -40,10 +43,23 @@ export function verifySignature(file, sigText, pubkeyText) {
   const message = algorithm === "ED" ? createHash("blake2b512").update(file).digest() : file;
   const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pub.subarray(10).toString("base64url") }, format: "jwk" });
   if (!verify(null, message, key, sig.subarray(10))) throw new Error("signature does not match the file");
+  const trusted = (lines[2] ?? "").replace(/^trusted comment: /, "");
+  const global = Buffer.from(lines[3] ?? "", "base64");
+  if (!verify(null, Buffer.concat([sig.subarray(10), Buffer.from(trusted)]), key, global)) {
+    throw new Error("the signature's trusted comment was altered");
+  }
+  if (version !== undefined) {
+    const signed = trusted.split("\t").find((f) => f.startsWith("version:"))?.slice("version:".length);
+    if (!signed) throw new Error("signature not bound to a version (sign with --app-version)");
+    if (signed !== version) throw new Error(`signed for version ${signed}, not ${version}`);
+  }
 }
 
-/** The update files in `dir` with their signatures, each verified against `pubkeyText`. */
-export function readAssets(dir, pubkeyText) {
+/**
+ * The update files in `dir` with their signatures, each verified against
+ * `pubkeyText` (and bound to `version` when given).
+ */
+export function readAssets(dir, pubkeyText, version) {
   const files = readdirSync(dir);
   return files
     .filter((f) => f.endsWith(".app.tar.gz") || f.endsWith("-setup.exe") || f.endsWith(".msi"))
@@ -51,7 +67,7 @@ export function readAssets(dir, pubkeyText) {
       if (!files.includes(`${name}.sig`)) throw new Error(`${name} has no signature (${name}.sig)`);
       const signature = readFileSync(join(dir, `${name}.sig`), "utf8").trim();
       try {
-        verifySignature(readFileSync(join(dir, name)), signature, pubkeyText);
+        verifySignature(readFileSync(join(dir, name)), signature, pubkeyText, version);
       } catch (e) {
         throw new Error(`${name}: ${e.message}`);
       }
@@ -124,7 +140,7 @@ function check(tag) {
 function manifest(dir, version, downloadBase, notesFile) {
   const root = resolve(fileURLToPath(import.meta.url), "../..");
   const pubkey = JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8")).plugins?.updater?.pubkey ?? "";
-  const assets = readAssets(dir, pubkey);
+  const assets = readAssets(dir, pubkey, version);
   const notes = readFileSync(notesFile, "utf8").trim();
   const m = buildManifest({ version, notes, pubDate: new Date().toISOString(), downloadBase, assets });
   console.log(JSON.stringify(m, null, 2));

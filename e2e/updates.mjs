@@ -19,16 +19,23 @@ const step = (m) => console.log("✓", m);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------ update server
-/** Signs `name` in DIR with `key` (good.key / bad.key) and returns the signature text. */
-function signed(name, bytes, key) {
+/**
+ * Signs `name` in DIR with `key` (good.key / bad.key), bound to `version`
+ * (as release builds do) unless it is null; returns the signature text.
+ */
+function signed(name, bytes, key, version = "9.9.9") {
   writeFileSync(join(DIR, name), bytes);
-  execFileSync("npx", ["tauri", "signer", "sign", "-f", join(DIR, key), "-p", "", join(DIR, name)], { stdio: "ignore" });
+  const args = ["tauri", "signer", "sign", "-f", join(DIR, key), "-p", ""];
+  if (version) args.push("--app-version", version);
+  execFileSync("npx", [...args, join(DIR, name)], { stdio: "ignore" });
   return readFileSync(join(DIR, `${name}.sig`), "utf8").trim();
 }
 const payload = randomBytes(300_000);
 const goodSig = signed("good.bin", payload, "good.key");
 const badSig = signed("bad.bin", payload, "bad.key");
-const files = { "/good.bin": payload, "/bad.bin": payload };
+const unversionedSig = signed("unversioned.bin", payload, "good.key", null);
+const olderSig = signed("older.bin", payload, "good.key", "9.9.8");
+const files = { "/good.bin": payload, "/bad.bin": payload, "/unversioned.bin": payload, "/older.bin": payload };
 let manifest = null;
 let serverDown = false;
 const release = (version, file, signature) => {
@@ -125,6 +132,19 @@ try {
   const bad = await download();
   if (!bad.result.includes("signature doesn't match the publisher's key")) throw new Error("bad download: " + JSON.stringify(bad));
   step("an update signed with another key is refused");
+
+  // A tampered latest.json could pair a new version number with an older,
+  // genuinely signed release: signatures must name the version announced.
+  for (const [file, sig, what] of [
+    ["/unversioned.bin", unversionedSig, "without a version"],
+    ["/older.bin", olderSig, "for 9.9.8"],
+  ]) {
+    release("9.9.9", file, sig);
+    await inv("update_check");
+    const r = await download();
+    if (!r.result.includes("signed for a different version")) throw new Error(`signature ${what}: ` + JSON.stringify(r));
+  }
+  step("an update whose signature is for another version (or none) is refused");
 
   // ------------------------------------------------------------ UI
   const openUpdatesTab = async () => {
