@@ -113,8 +113,8 @@ After that the app updates itself: it checks for a new version when it
 starts and once a day (Settings → Updates to turn that off or check now),
 shows a notice at the bottom of the sidebar, and installs only when you
 choose *Install and restart* (which closes open sessions). Every update is
-verified against the publisher's key built into the app; anything else is
-refused.
+verified against the publisher's key built into the app and must be signed
+for the version it claims to be; anything else is refused.
 
 Test builds of every push are also available from the latest run of the
 **Build** workflow (artifacts `ConnectAggregator-Windows` / `-macOS`).
@@ -129,8 +129,9 @@ Test builds of every push are also available from the latest run of the
    `git push origin v0.2.0`. The tag message becomes the release notes
    (with a plain tag, the commit titles since the last release are used).
 3. The **Release** workflow checks the version, builds macOS and Windows,
-   signs the update files, uploads everything to the releases repository as a
-   draft, writes `latest.json` and then publishes the release.
+   signs the update files for that version, checks every signature against
+   the app's public key, uploads everything to the releases repository as a
+   draft with `latest.json` and then publishes the release.
 
 One-time setup (already needed for the first release):
 
@@ -210,6 +211,11 @@ src              the UI (React + TypeScript)
    their secrets), and by default it asks before anything that changes a
    server. Still to decide: what work to hand it, and whether the AI lives
    inside the app or the app is opened up to an AI used elsewhere
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building and testing, and
+[SECURITY.md](SECURITY.md) for reporting vulnerabilities privately.
 
 ## License
 
