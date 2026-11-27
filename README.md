@@ -54,7 +54,9 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
   and folders from the desktop onto the panel or onto a folder in it.
   Progress shows bytes and files; transfers can be cancelled (no
   half-copied files are left); a file that can't be copied is listed and
-  the rest carries on; replacing anything is asked first
+  the rest carries on; replacing anything is asked first. File names a
+  server sends that would land outside the chosen folder (`../x`, or on
+  Windows `..\x`, `C:x`, `CON`) are refused and listed
 - Credential vault: reusable credentials shared by many connections; secrets
   encrypted with your master password (Argon2id + XChaCha20-Poly1305),
   optionally unlocked automatically through the macOS Keychain / Windows

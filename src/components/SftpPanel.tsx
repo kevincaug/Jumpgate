@@ -12,6 +12,8 @@ import {
   remoteParent as parent,
   replaceQuestion,
   reportText,
+  safeLocalName,
+  suggestedFileName,
 } from "../lib/files";
 import { newId, type DirEntry } from "../lib/types";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
@@ -32,6 +34,7 @@ interface Transfer {
 }
 
 const MAX_FINISHED = 20;
+const isWindows = navigator.userAgent.includes("Windows");
 
 const askReplace = (names: string[], where: string) =>
   ask(replaceQuestion(names, where), { title: "Replace?", kind: "warning", okLabel: "Replace", cancelLabel: "Cancel" });
@@ -130,7 +133,8 @@ export function SftpPanel({ sessionId, notify }: { sessionId: string; notify: (m
 
   /** Downloads one file to a place picked in a save dialog. */
   const downloadFile = async (entry: DirEntry) => {
-    const local = await pickSave({ defaultPath: entry.name, title: "Save file as" });
+    // The name comes from the server: suggest one that is a plain file name here.
+    const local = await pickSave({ defaultPath: suggestedFileName(entry.name, isWindows), title: "Save file as" });
     if (!local) return;
     await run({ name: entry.name, direction: "down", folder: false, target: local }, (id, onProgress) =>
       api.sftpDownload(sessionId, id, entry.path, local, onProgress),
@@ -138,7 +142,14 @@ export function SftpPanel({ sessionId, notify }: { sessionId: string; notify: (m
   };
 
   /** Downloads folders and/or several items into a folder picked in a dialog. */
-  const downloadTo = async (items: DirEntry[]) => {
+  const downloadTo = async (all: DirEntry[]) => {
+    // Names come from the server; one like "..\\x" on Windows would land elsewhere.
+    const refused = all.filter((e) => !safeLocalName(e.name, isWindows));
+    if (refused.length) {
+      notify(`Not downloaded: ${refused.map((e) => `“${e.name}”`).join(", ")}. That name can't be used for a file on this computer.`, true);
+    }
+    const items = all.filter((e) => safeLocalName(e.name, isWindows));
+    if (items.length === 0) return;
     const dest = await pick({
       directory: true,
       multiple: false,

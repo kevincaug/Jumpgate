@@ -14,7 +14,7 @@ use futures::stream::{self, StreamExt};
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::sftp::{join, EntryKind, SftpClient};
+use crate::sftp::{join, safe_local_name, EntryKind, SftpClient};
 
 const CHUNK: usize = 256 * 1024;
 /// Files copied at the same time within a folder.
@@ -119,8 +119,19 @@ fn rel_join(rel: &str, name: &str) -> String {
     }
 }
 
-fn local_path(root: &Path, rel: &str) -> PathBuf {
-    rel.split('/').filter(|s| !s.is_empty()).fold(root.to_path_buf(), |p, s| p.join(s))
+/// The local path of `rel` below `root`. Every part must be a plain file
+/// name, so the result can't leave `root` whatever the server sent.
+fn local_path(root: &Path, rel: &str) -> Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for part in rel.split('/').filter(|s| !s.is_empty()) {
+        let plain = safe_local_name(part)
+            && matches!(Path::new(part).components().collect::<Vec<_>>()[..], [std::path::Component::Normal(c)] if c == part);
+        if !plain {
+            anyhow::bail!("refusing the file name {part:?}: it would be written outside the folder");
+        }
+        path.push(part);
+    }
+    Ok(path)
 }
 
 fn remote_path(root: &str, rel: &str) -> String {
@@ -268,6 +279,11 @@ impl SftpClient {
     /// path of the copy). Existing files are replaced; an existing folder is
     /// merged into.
     pub async fn download(&self, remote: &str, local: &Path, cancel: &CancelFlag, progress: ProgressFn<'_>) -> Result<Report> {
+        // The target is built from a name the server sent; a path the user
+        // picked in a dialog never has ".." in it.
+        if local.components().any(|c| c == std::path::Component::ParentDir) {
+            anyhow::bail!("refusing to write {}: it points outside the chosen folder", local.display());
+        }
         let md = self.session.metadata(remote).await.with_context(|| format!("opening {remote}"))?;
         let way = Way::Down { remote, local };
         if !md.is_dir() {
@@ -304,8 +320,13 @@ impl SftpClient {
         let mut pending = vec![String::new()];
         while let Some(rel) = pending.pop() {
             cancel.check()?;
-            let entries = match self.list(&remote_path(root, &rel)).await {
-                Ok(e) => e,
+            let entries = match self.list_checked(&remote_path(root, &rel)).await {
+                Ok((entries, refused)) => {
+                    for name in refused {
+                        plan.skipped.push(format!("{} (not a valid file name)", shown(&root_name, &rel_join(&rel, &name))));
+                    }
+                    entries
+                }
                 Err(e) if !is_fatal(&e) && !rel.is_empty() => {
                     plan.report.fail(shown(&root_name, &rel), describe(&e));
                     continue;
@@ -314,6 +335,10 @@ impl SftpClient {
             };
             for e in entries {
                 let child = rel_join(&rel, &e.name);
+                if !safe_local_name(&e.name) {
+                    plan.skipped.push(format!("{} (not allowed as a file name here)", shown(&root_name, &child)));
+                    continue;
+                }
                 match e.kind {
                     EntryKind::Dir => {
                         plan.dirs.push(child.clone());
@@ -424,7 +449,7 @@ impl SftpClient {
                 }
             }
             Way::Down { local, .. } => {
-                let path = local_path(local, rel);
+                let path = local_path(local, rel)?;
                 let made = if rel.is_empty() { tokio::fs::create_dir_all(&path).await } else { tokio::fs::create_dir(&path).await };
                 if let Err(e) = made {
                     if !(e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir()) {
@@ -442,7 +467,7 @@ impl SftpClient {
         cancel.check()?;
         match way {
             Way::Up { local, remote } => {
-                let (src_path, dst_path) = (local_path(local, &item.rel), remote_path(remote, &item.rel));
+                let (src_path, dst_path) = (local_path(local, &item.rel)?, remote_path(remote, &item.rel));
                 let mut src = tokio::fs::File::open(&src_path).await.with_context(|| format!("opening {}", src_path.display()))?;
                 // Like OpenSSH's sftp: new files get the local permissions
                 // (less the server's umask), so scripts stay executable.
@@ -464,7 +489,7 @@ impl SftpClient {
                 copied.with_context(|| format!("copying to {dst_path}"))
             }
             Way::Down { remote, local } => {
-                let (src_path, dst_path) = (remote_path(remote, &item.rel), local_path(local, &item.rel));
+                let (src_path, dst_path) = (remote_path(remote, &item.rel), local_path(local, &item.rel)?);
                 let mut src = self.session.open(src_path.as_str()).await.with_context(|| format!("opening {src_path}"))?;
                 let mut options = tokio::fs::OpenOptions::new();
                 options.write(true).create(true).truncate(true);
@@ -542,9 +567,207 @@ mod tests {
         assert_eq!(rel_join("a", "b"), "a/b");
         assert_eq!(remote_path("/srv/x", ""), "/srv/x");
         assert_eq!(remote_path("/srv/x", "a/b"), "/srv/x/a/b");
-        assert_eq!(local_path(Path::new("/tmp/x"), "a/b"), Path::new("/tmp/x").join("a").join("b"));
+        assert_eq!(local_path(Path::new("/tmp/x"), "a/b").unwrap(), Path::new("/tmp/x").join("a").join("b"));
+        assert_eq!(local_path(Path::new("/tmp/x"), "").unwrap(), Path::new("/tmp/x"));
+        for bad in ["..", "a/../../b", "a/./b"] {
+            assert!(local_path(Path::new("/tmp/x"), bad).is_err(), "{bad}");
+        }
         assert_eq!(name_of_remote("/home/me/photos/"), "photos");
         assert_eq!(name_of_remote("/"), "/");
+    }
+
+    /// An SFTP server that lists file names meant to escape the download
+    /// folder (like the scp attack CVE-2019-6111), and serves content for
+    /// them in case the client asks.
+    mod evil {
+        use std::collections::{HashMap, HashSet};
+
+        use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode};
+
+        pub struct Server {
+            dirs: HashMap<String, Vec<(&'static str, bool)>>,
+            files: HashMap<String, Vec<u8>>,
+            listed: HashSet<String>,
+        }
+
+        impl Server {
+            pub fn new() -> Self {
+                let mut dirs = HashMap::new();
+                dirs.insert(
+                    "/evil".to_string(),
+                    vec![
+                        ("ok.txt", false),
+                        ("../escaped.txt", false),
+                        ("sub/../../escaped2.txt", false),
+                        ("a/b.txt", false),
+                        ("back\\slash.txt", false),
+                        ("../escdir", true),
+                        ("sub", true),
+                        ("..", true),
+                        (".", true),
+                    ],
+                );
+                dirs.insert("/evil/sub".to_string(), vec![("inner.txt", false)]);
+                dirs.insert("/evil/../escdir".to_string(), vec![("x.txt", false)]);
+                let files = [
+                    "/evil/ok.txt",
+                    "/evil/../escaped.txt",
+                    "/evil/sub/../../escaped2.txt",
+                    "/evil/a/b.txt",
+                    "/evil/back\\slash.txt",
+                    "/evil/sub/inner.txt",
+                    "/evil/../escdir/x.txt",
+                ]
+                .into_iter()
+                .map(|p| (p.to_string(), format!("content of {p}").into_bytes()))
+                .collect();
+                Self { dirs, files, listed: HashSet::new() }
+            }
+
+            fn attrs(&self, path: &str) -> Option<FileAttributes> {
+                if self.dirs.contains_key(path) {
+                    Some(FileAttributes { permissions: Some(0o40755), ..Default::default() })
+                } else {
+                    self.files.get(path).map(|f| FileAttributes {
+                        size: Some(f.len() as u64),
+                        permissions: Some(0o100644),
+                        ..Default::default()
+                    })
+                }
+            }
+        }
+
+        fn handle_str(h: &SftpHandle) -> String {
+            String::from_utf8_lossy(h.as_bytes()).into_owned()
+        }
+
+        impl russh_sftp::server::Handler for Server {
+            type Error = StatusCode;
+
+            fn unimplemented(&self) -> StatusCode {
+                StatusCode::OpUnsupported
+            }
+
+            async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+                self.attrs(&path.to_string()).map(|attrs| Attrs { id, attrs }).ok_or(StatusCode::NoSuchFile)
+            }
+
+            async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+                self.stat(id, path).await
+            }
+
+            async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, StatusCode> {
+                let path = path.to_string();
+                if !self.dirs.contains_key(&path) {
+                    return Err(StatusCode::NoSuchFile);
+                }
+                Ok(Handle { id, handle: SftpHandle::from(format!("d:{path}")) })
+            }
+
+            async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+                let h = handle_str(&handle);
+                if !self.listed.insert(h.clone()) {
+                    return Err(StatusCode::Eof);
+                }
+                let dir = h.strip_prefix("d:").ok_or(StatusCode::Failure)?;
+                let files = self.dirs[dir]
+                    .iter()
+                    .map(|(name, is_dir)| {
+                        let attrs = if *is_dir {
+                            FileAttributes { permissions: Some(0o40755), ..Default::default() }
+                        } else {
+                            FileAttributes { size: Some(20), permissions: Some(0o100644), ..Default::default() }
+                        };
+                        File::new(*name, attrs)
+                    })
+                    .collect();
+                Ok(Name { id, files })
+            }
+
+            async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, StatusCode> {
+                self.listed.remove(&handle_str(&handle));
+                Ok(Status { id, status_code: StatusCode::Ok, error_message: "Ok".into(), language_tag: "en-US".into() })
+            }
+
+            async fn open(&mut self, id: u32, filename: SftpString, _flags: OpenFlags, _attrs: FileAttributes) -> Result<Handle, StatusCode> {
+                let path = filename.to_string();
+                if !self.files.contains_key(&path) {
+                    return Err(StatusCode::NoSuchFile);
+                }
+                Ok(Handle { id, handle: SftpHandle::from(format!("f:{path}")) })
+            }
+
+            async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, StatusCode> {
+                let h = handle_str(&handle);
+                let content = h.strip_prefix("f:").and_then(|p| self.files.get(p)).ok_or(StatusCode::Failure)?;
+                let start = offset as usize;
+                if start >= content.len() {
+                    return Err(StatusCode::Eof);
+                }
+                let end = content.len().min(start + len as usize);
+                Ok(Data { id, data: content[start..end].to_vec() })
+            }
+        }
+    }
+
+    async fn evil_client() -> SftpClient {
+        let (client_end, server_end) = tokio::io::duplex(1 << 20);
+        russh_sftp::server::run(server_end, evil::Server::new()).await;
+        let session = russh_sftp::client::SftpSession::new(client_end).await.unwrap();
+        SftpClient { session }
+    }
+
+    /// Every file and folder below `dir`, relative to it.
+    fn everything_below(dir: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(d) = pending.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                out.push(p.strip_prefix(dir).unwrap().to_string_lossy().into_owned());
+                if p.is_dir() {
+                    pending.push(p);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[tokio::test]
+    async fn a_malicious_server_cannot_write_outside_the_download_folder() {
+        let sftp = evil_client().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("a/b");
+        std::fs::create_dir_all(&dest).unwrap();
+        let root = dest.join("evil");
+
+        let report = sftp.download("/evil", &root, &CancelFlag::default(), &|_| {}).await.unwrap();
+
+        // Nothing appeared next to or above the folder that was downloaded.
+        let mut outside = everything_below(tmp.path());
+        outside.retain(|p| !Path::new(p).starts_with(Path::new("a/b/evil")) && p != "a" && p != "a/b");
+        assert!(outside.is_empty(), "written outside the download folder: {outside:?}");
+        // The ordinary files did arrive.
+        assert_eq!(std::fs::read_to_string(root.join("ok.txt")).unwrap(), "content of /evil/ok.txt");
+        assert_eq!(std::fs::read_to_string(root.join("sub/inner.txt")).unwrap(), "content of /evil/sub/inner.txt");
+        // A backslash is an ordinary character in a file name on macOS and
+        // Linux; on Windows it would be a path separator and is refused.
+        assert_eq!(root.join("back\\slash.txt").exists(), !cfg!(windows));
+        // The refused names are reported.
+        for name in ["../escaped.txt", "sub/../../escaped2.txt", "a/b.txt", "../escdir"] {
+            assert!(report.skipped.iter().any(|s| s.contains(name)), "{name} not reported: {report:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_target_with_parent_steps_is_refused() {
+        let sftp = evil_client().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("x/../ok.txt");
+        let err = sftp.download("/evil/ok.txt", &target, &CancelFlag::default(), &|_| {}).await.unwrap_err();
+        assert!(format!("{err:#}").contains("outside"), "{err:#}");
+        assert!(!tmp.path().join("ok.txt").exists());
     }
 
     #[test]

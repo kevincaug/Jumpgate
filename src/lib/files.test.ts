@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, clickSelection, localJoin, progressText, remoteJoin, remoteParent, replaceQuestion, reportText } from "./files";
+import { baseName, clickSelection, localJoin, progressText, remoteJoin, remoteParent, replaceQuestion, reportText, safeLocalName, suggestedFileName } from "./files";
 
 describe("file panel helpers", () => {
   it("joins and splits paths", () => {
@@ -12,6 +12,21 @@ describe("file panel helpers", () => {
     expect(localJoin("C:\\Users\\me\\", "logs")).toBe("C:\\Users\\me\\logs");
     expect(localJoin("\\\\server\\share", "logs")).toBe("\\\\server\\share\\logs");
     expect(localJoin("/Users/me/Downloads/", "logs")).toBe("/Users/me/Downloads/logs");
+  });
+
+  it("only accepts plain file names from the server", () => {
+    for (const bad of ["", ".", "..", "../x", "a/b", "x\0y"]) {
+      expect(safeLocalName(bad, false)).toBe(false);
+      expect(safeLocalName(bad, true)).toBe(false);
+    }
+    for (const ok of ["notes.txt", ".bashrc", "...", "back\\slash", "c:d", "CON"]) expect(safeLocalName(ok, false)).toBe(true);
+    for (const bad of ["..\\x", "C:x", "...", "end.", "end ", "con", "CON.txt", "a|b"]) expect(safeLocalName(bad, true)).toBe(false);
+    for (const ok of ["notes.txt", ".bashrc", "console.log", "COM10"]) expect(safeLocalName(ok, true)).toBe(true);
+    expect(suggestedFileName("notes.txt", true)).toBe("notes.txt");
+    expect(suggestedFileName("..\\..\\start.bat", true)).toBe(".._.._start.bat");
+    expect(suggestedFileName("C:x", true)).toBe("C_x");
+    expect(suggestedFileName("con", true)).toBe("download");
+    expect(suggestedFileName("..", false)).toBe("download");
   });
 
   it("selects with plain, toggle and range clicks", () => {

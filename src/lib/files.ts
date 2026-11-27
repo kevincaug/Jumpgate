@@ -22,6 +22,31 @@ export function localJoin(dir: string, name: string): string {
   return dir.replace(/[\\/]+$/, "") + sep + name;
 }
 
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/**
+ * Whether a name from the server can be one file name on this computer
+ * without meaning anything else (same rules as `safe_local_name` in
+ * crates/ca-ssh/src/sftp.rs). On Windows a Linux file name may contain
+ * `\` or `:`, or be a device name like `CON`.
+ */
+export function safeLocalName(name: string, windows: boolean): boolean {
+  if (!name || name === "." || name === ".." || /[/\0]/.test(name)) return false;
+  if (!windows) return true;
+  const stem = name.split(".")[0].trimEnd();
+  // eslint-disable-next-line no-control-regex
+  return !/[\\:*?"<>|\x00-\x1f\x7f-\x9f]/.test(name) && !/[. ]$/.test(name) && !RESERVED.test(stem);
+}
+
+/** A name to suggest in a save dialog for a file the server listed. */
+export function suggestedFileName(name: string, windows: boolean): string {
+  if (safeLocalName(name, windows)) return name;
+  // eslint-disable-next-line no-control-regex
+  let s = name.replace(windows ? /[\\/:*?"<>|\x00-\x1f\x7f-\x9f]/g : /[/\0]/g, "_");
+  if (windows) s = s.replace(/[. ]+$/, "");
+  return safeLocalName(s, windows) ? s : "download";
+}
+
 export function formatSize(n: number): string {
   if (n < 1024) return `${n} B`;
   const units = ["KB", "MB", "GB", "TB"];
