@@ -5,9 +5,9 @@
 #   - OpenSSH on 127.0.0.1:2223 allowing keyboard-interactive only
 #   - xrdp on 127.0.0.1:3389 with an xterm session (TLS logon, no NLA)
 #   - FreeRDP's shadow server on :3390 with NLA (CredSSP/NTLM), showing display :98
-# Keys and config go to $E2E_WORK (default: /tmp/ca-e2e).
+# Keys and config go to $E2E_WORK (default: /tmp/jumpgate-e2e).
 set -euo pipefail
-WORK=${E2E_WORK:-/tmp/ca-e2e}
+WORK=${E2E_WORK:-/tmp/jumpgate-e2e}
 mkdir -p "$WORK/sshd"
 export DEBIAN_FRONTEND=noninteractive
 apt-get install -y -qq openssh-server xrdp xorgxrdp xterm xclip x11-xserver-utils xvfb webkit2gtk-driver \

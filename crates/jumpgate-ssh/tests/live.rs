@@ -1,11 +1,11 @@
 //! Tests against a real OpenSSH server. Skipped unless these are set:
 //!
-//! CA_SSH_TEST_PORT   port of an sshd on 127.0.0.1 (password + pubkey auth, TCP forwarding on)
-//! CA_SSH_TEST_USER / CA_SSH_TEST_PASSWORD
-//! CA_SSH_TEST_KEY    path to an unencrypted private key authorized for the user
-//! CA_SSH_TEST_ENC_KEY path to a key encrypted with the passphrase "keypass"
-//! CA_SSH_TEST_KBD_PORT (optional) sshd allowing keyboard-interactive only
-//! CA_SSH_TEST_RSA_KEY (optional) an authorized RSA key, for the SSH agent test
+//! JUMPGATE_SSH_TEST_PORT   port of an sshd on 127.0.0.1 (password + pubkey auth, TCP forwarding on)
+//! JUMPGATE_SSH_TEST_USER / JUMPGATE_SSH_TEST_PASSWORD
+//! JUMPGATE_SSH_TEST_KEY    path to an unencrypted private key authorized for the user
+//! JUMPGATE_SSH_TEST_ENC_KEY path to a key encrypted with the passphrase "keypass"
+//! JUMPGATE_SSH_TEST_KBD_PORT (optional) sshd allowing keyboard-interactive only
+//! JUMPGATE_SSH_TEST_RSA_KEY (optional) an authorized RSA key, for the SSH agent test
 //!
 //! The agent tests also need OpenSSH's `ssh-agent` and `ssh-add`.
 
@@ -13,10 +13,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ca_ssh::client::{LoginPrompt, SecretKind, SecretPrompt, SshError};
-use ca_ssh::known_hosts::KnownHosts;
-use ca_ssh::shell::{open_shell, ShellEvent};
-use ca_ssh::{forward, Auth, HopSpec, HostKeyPrompt, Interaction, KbdPrompt, SshConnection};
+use jumpgate_ssh::client::{LoginPrompt, SecretKind, SecretPrompt, SshError};
+use jumpgate_ssh::known_hosts::KnownHosts;
+use jumpgate_ssh::shell::{open_shell, ShellEvent};
+use jumpgate_ssh::{forward, Auth, HopSpec, HostKeyPrompt, Interaction, KbdPrompt, SshConnection};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use zeroize::Zeroizing;
 
@@ -30,11 +30,11 @@ struct Env {
 
 fn env() -> Option<Env> {
     Some(Env {
-        port: std::env::var("CA_SSH_TEST_PORT").ok()?.parse().ok()?,
-        user: std::env::var("CA_SSH_TEST_USER").ok()?,
-        password: std::env::var("CA_SSH_TEST_PASSWORD").ok()?,
-        key: std::env::var("CA_SSH_TEST_KEY").ok()?,
-        enc_key: std::env::var("CA_SSH_TEST_ENC_KEY").ok()?,
+        port: std::env::var("JUMPGATE_SSH_TEST_PORT").ok()?.parse().ok()?,
+        user: std::env::var("JUMPGATE_SSH_TEST_USER").ok()?,
+        password: std::env::var("JUMPGATE_SSH_TEST_PASSWORD").ok()?,
+        key: std::env::var("JUMPGATE_SSH_TEST_KEY").ok()?,
+        enc_key: std::env::var("JUMPGATE_SSH_TEST_ENC_KEY").ok()?,
     })
 }
 
@@ -191,7 +191,7 @@ async fn asks_for_user_name_and_password_when_none_is_set() {
     assert_eq!(*ui.logins.lock().unwrap(), [(0, e.user.clone(), Some(e.password.clone()))]);
 
     // Keyboard-interactive-only server answers its "Password:" with the typed one.
-    if let Some(kbd) = std::env::var("CA_SSH_TEST_KBD_PORT").ok().and_then(|p| p.parse().ok()) {
+    if let Some(kbd) = std::env::var("JUMPGATE_SSH_TEST_KBD_PORT").ok().and_then(|p| p.parse().ok()) {
         let ui = Arc::new(TestUi { login: Some((e.user.clone(), e.password.clone())), ..Default::default() });
         let conn = SshConnection::connect(vec![no_user(kbd, true)], kh(&dir), ui.clone()).await.unwrap();
         conn.disconnect().await;
@@ -221,7 +221,7 @@ async fn wrong_typed_password_is_not_reported() {
 #[tokio::test]
 async fn keyboard_interactive_only_server() {
     let Some(e) = env() else { return };
-    let Some(port) = std::env::var("CA_SSH_TEST_KBD_PORT").ok().and_then(|p| p.parse::<u16>().ok()) else { return };
+    let Some(port) = std::env::var("JUMPGATE_SSH_TEST_KBD_PORT").ok().and_then(|p| p.parse::<u16>().ok()) else { return };
     let dir = tempfile::tempdir().unwrap();
     let kbd_hop = |auth, prompt| HopSpec { port, ..hop(&e, "127.0.0.1", auth, prompt) };
 
@@ -312,8 +312,8 @@ impl TestAgent {
         Some(agent)
     }
 
-    fn location(&self) -> ca_ssh::agent::AgentLocation {
-        ca_ssh::agent::AgentLocation::Path(self.socket.clone())
+    fn location(&self) -> jumpgate_ssh::agent::AgentLocation {
+        jumpgate_ssh::agent::AgentLocation::Path(self.socket.clone())
     }
 }
 
@@ -328,7 +328,7 @@ impl Drop for TestAgent {
 async fn agent_login_and_forwarding() {
     let Some(e) = env() else { return };
     let Some(agent) = TestAgent::start(&[&e.key]) else { return };
-    let keys = ca_ssh::agent::list_keys(&agent.location()).await.unwrap();
+    let keys = jumpgate_ssh::agent::list_keys(&agent.location()).await.unwrap();
     assert_eq!(keys.len(), 1);
     assert!(keys[0].fingerprint.starts_with("SHA256:"));
 
@@ -353,7 +353,7 @@ async fn agent_login_and_forwarding() {
     assert!(!out.contains(&keys[0].fingerprint) && out.contains("status=2"), "{out}");
 
     // RSA keys are signed with rsa-sha2 (OpenSSH no longer accepts ssh-rsa).
-    let Ok(rsa) = std::env::var("CA_SSH_TEST_RSA_KEY") else { return };
+    let Ok(rsa) = std::env::var("JUMPGATE_SSH_TEST_RSA_KEY") else { return };
     let agent = TestAgent::start(&[&rsa]).unwrap();
     let ui = Arc::new(TestUi::default());
     let spec = hop(&e, "127.0.0.1", vec![Auth::Agent(agent.location())], false);
@@ -378,9 +378,9 @@ async fn encrypted_key_file_is_used_through_the_agent() {
 async fn empty_or_missing_agent_falls_back_to_password() {
     let Some(e) = env() else { return };
     let Some(agent) = TestAgent::start(&[]) else { return };
-    assert!(ca_ssh::agent::list_keys(&agent.location()).await.unwrap().is_empty());
-    let missing = ca_ssh::agent::AgentLocation::Path("/nonexistent/agent.sock".into());
-    assert!(ca_ssh::agent::list_keys(&missing).await.is_err());
+    assert!(jumpgate_ssh::agent::list_keys(&agent.location()).await.unwrap().is_empty());
+    let missing = jumpgate_ssh::agent::AgentLocation::Path("/nonexistent/agent.sock".into());
+    assert!(jumpgate_ssh::agent::list_keys(&missing).await.is_err());
 
     let dir = tempfile::tempdir().unwrap();
     let auth = vec![
@@ -452,13 +452,13 @@ async fn jump_host_then_forwards() {
     conn.disconnect().await;
 }
 
-async fn sftp_session(e: &Env, dir: &tempfile::TempDir) -> (SshConnection, ca_ssh::sftp::SftpClient, String) {
+async fn sftp_session(e: &Env, dir: &tempfile::TempDir) -> (SshConnection, jumpgate_ssh::sftp::SftpClient, String) {
     let ui = Arc::new(TestUi::default());
     let auth = vec![Auth::Password(Zeroizing::new(e.password.clone()))];
     let conn = SshConnection::connect(vec![hop(e, "127.0.0.1", auth, false)], kh(dir), ui).await.unwrap();
-    let sftp = ca_ssh::sftp::SftpClient::open(&conn).await.unwrap();
+    let sftp = jumpgate_ssh::sftp::SftpClient::open(&conn).await.unwrap();
     let home = sftp.home().await.unwrap();
-    let work = ca_ssh::sftp::join(&home, &format!("ca-test-{}-{}", std::process::id(), dir.path().file_name().unwrap().to_string_lossy()));
+    let work = jumpgate_ssh::sftp::join(&home, &format!("ca-test-{}-{}", std::process::id(), dir.path().file_name().unwrap().to_string_lossy()));
     sftp.mkdir(&work).await.unwrap();
     (conn, sftp, work)
 }
@@ -483,10 +483,10 @@ fn tree(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     out
 }
 
-fn collect_progress() -> (Arc<std::sync::Mutex<Vec<ca_ssh::transfer::Progress>>>, impl Fn(&ca_ssh::transfer::Progress) + Sync) {
+fn collect_progress() -> (Arc<std::sync::Mutex<Vec<jumpgate_ssh::transfer::Progress>>>, impl Fn(&jumpgate_ssh::transfer::Progress) + Sync) {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = seen.clone();
-    (seen, move |p: &ca_ssh::transfer::Progress| sink.lock().unwrap().push(p.clone()))
+    (seen, move |p: &jumpgate_ssh::transfer::Progress| sink.lock().unwrap().push(p.clone()))
 }
 
 #[tokio::test]
@@ -494,12 +494,12 @@ async fn sftp_browse_upload_download() {
     let Some(e) = env() else { return };
     let dir = tempfile::tempdir().unwrap();
     let (_conn, sftp, work) = sftp_session(&e, &dir).await;
-    let cancel = ca_ssh::transfer::CancelFlag::default();
+    let cancel = jumpgate_ssh::transfer::CancelFlag::default();
 
     let data: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
     let local = dir.path().join("up.bin");
     std::fs::write(&local, &data).unwrap();
-    let remote = ca_ssh::sftp::join(&work, "up.bin");
+    let remote = jumpgate_ssh::sftp::join(&work, "up.bin");
     let (seen, progress) = collect_progress();
     let report = sftp.upload(&local, &remote, &cancel, &progress).await.unwrap();
     assert_eq!((report.files, report.bytes), (1, data.len() as u64));
@@ -510,7 +510,7 @@ async fn sftp_browse_upload_download() {
     assert_eq!(listing.len(), 1);
     assert_eq!(listing[0].size, data.len() as u64);
 
-    let renamed = ca_ssh::sftp::join(&work, "renamed.bin");
+    let renamed = jumpgate_ssh::sftp::join(&work, "renamed.bin");
     sftp.rename(&remote, &renamed).await.unwrap();
     let back = dir.path().join("down.bin");
     sftp.download(&renamed, &back, &cancel, &|_| {}).await.unwrap();
@@ -526,7 +526,7 @@ async fn sftp_folder_upload_and_download() {
     let Some(e) = env() else { return };
     let dir = tempfile::tempdir().unwrap();
     let (conn, sftp, work) = sftp_session(&e, &dir).await;
-    let cancel = ca_ssh::transfer::CancelFlag::default();
+    let cancel = jumpgate_ssh::transfer::CancelFlag::default();
 
     // A project folder: nested folders, an empty one, an executable, many
     // small files, a big one, and a link to a folder (not followed).
@@ -544,7 +544,7 @@ async fn sftp_folder_upload_and_download() {
     }
     std::os::unix::fs::symlink(proj.join("src"), proj.join("loop")).unwrap();
 
-    let remote = ca_ssh::sftp::join(&work, "proj");
+    let remote = jumpgate_ssh::sftp::join(&work, "proj");
     let (seen, progress) = collect_progress();
     let report = sftp.upload(&proj, &remote, &cancel, &progress).await.unwrap();
     assert_eq!(report.files, 33, "{report:?}");
@@ -604,30 +604,30 @@ async fn sftp_cancel_removes_the_partial_file() {
     let data = vec![7u8; 20_000_000];
     let local = dir.path().join("big.bin");
     std::fs::write(&local, &data).unwrap();
-    let remote = ca_ssh::sftp::join(&work, "big.bin");
+    let remote = jumpgate_ssh::sftp::join(&work, "big.bin");
 
     // Cancel as soon as the first bytes are through.
-    let cancel = ca_ssh::transfer::CancelFlag::default();
-    let stop = |p: &ca_ssh::transfer::Progress| {
+    let cancel = jumpgate_ssh::transfer::CancelFlag::default();
+    let stop = |p: &jumpgate_ssh::transfer::Progress| {
         if p.done > 0 {
             cancel.cancel()
         }
     };
     let err = sftp.upload(&local, &remote, &cancel, &stop).await.unwrap_err();
-    assert!(err.downcast_ref::<ca_ssh::transfer::Cancelled>().is_some(), "{err:#}");
+    assert!(err.downcast_ref::<jumpgate_ssh::transfer::Cancelled>().is_some(), "{err:#}");
     assert!(sftp.list(&work).await.unwrap().is_empty(), "partial upload left behind");
 
-    let fine = ca_ssh::transfer::CancelFlag::default();
+    let fine = jumpgate_ssh::transfer::CancelFlag::default();
     sftp.upload(&local, &remote, &fine, &|_| {}).await.unwrap();
-    let cancel = ca_ssh::transfer::CancelFlag::default();
-    let stop = |p: &ca_ssh::transfer::Progress| {
+    let cancel = jumpgate_ssh::transfer::CancelFlag::default();
+    let stop = |p: &jumpgate_ssh::transfer::Progress| {
         if p.done > 0 {
             cancel.cancel()
         }
     };
     let back = dir.path().join("back.bin");
     let err = sftp.download(&remote, &back, &cancel, &stop).await.unwrap_err();
-    assert!(err.downcast_ref::<ca_ssh::transfer::Cancelled>().is_some(), "{err:#}");
+    assert!(err.downcast_ref::<jumpgate_ssh::transfer::Cancelled>().is_some(), "{err:#}");
     assert!(!back.exists(), "partial download left behind");
     sftp.remove(&work).await.unwrap();
 }

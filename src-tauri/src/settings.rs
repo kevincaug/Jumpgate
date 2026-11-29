@@ -37,10 +37,10 @@ pub struct SshPrefs {
 }
 
 impl SshPrefs {
-    pub fn agent_location(&self) -> ca_ssh::agent::AgentLocation {
+    pub fn agent_location(&self) -> jumpgate_ssh::agent::AgentLocation {
         match self.agent_path.trim() {
-            "" => ca_ssh::agent::AgentLocation::System,
-            path => ca_ssh::agent::AgentLocation::Path(crate::hops::expand_home(path)),
+            "" => jumpgate_ssh::agent::AgentLocation::System,
+            path => jumpgate_ssh::agent::AgentLocation::Path(crate::hops::expand_home(path)),
         }
     }
 }
@@ -75,7 +75,7 @@ impl SettingsStore {
     }
 
     pub fn save(&self, settings: &Settings) -> Result<()> {
-        ca_core::store::write_atomic(&self.path, &serde_json::to_vec_pretty(settings)?, false)
+        jumpgate_core::store::write_atomic(&self.path, &serde_json::to_vec_pretty(settings)?, false)
     }
 }
 

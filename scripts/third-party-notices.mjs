@@ -26,7 +26,7 @@ export function npmRuntimePackages(lock) {
  */
 export function renderNotices({ cargo, npm }) {
   const parts = [
-    "ConnectAggregator includes the following third-party software. Each part is",
+    "Jumpgate includes the following third-party software. Each part is",
     "used under the licence shown with it.",
     "",
   ];

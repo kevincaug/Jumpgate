@@ -25,7 +25,7 @@ if [ "${#tarballs[@]}" -ne 1 ]; then
   echo "expected one macOS update (.app.tar.gz), found ${#tarballs[@]}" >&2
   exit 1
 fi
-name="ConnectAggregator_${version}_universal.app.tar.gz"
+name="Jumpgate_${version}_universal.app.tar.gz"
 if [ "${tarballs[0]}" != "$name" ]; then
   mv "${tarballs[0]}" "$name"
   mv "${tarballs[0]}.sig" "$name.sig"

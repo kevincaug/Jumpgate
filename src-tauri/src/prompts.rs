@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use ca_ssh::client::{LoginPrompt, SecretKind, SecretPrompt};
-use ca_ssh::{HostKeyPrompt, Interaction, KbdPrompt};
+use jumpgate_ssh::client::{LoginPrompt, SecretKind, SecretPrompt};
+use jumpgate_ssh::{HostKeyPrompt, Interaction, KbdPrompt};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
@@ -145,7 +145,7 @@ impl SessionUi {
         let state = self.state();
         if state.vault.lock().unwrap().is_some() {
             "unlocked"
-        } else if ca_core::vault::Vault::exists(&state.vault_path) {
+        } else if jumpgate_core::vault::Vault::exists(&state.vault_path) {
             "locked"
         } else {
             "missing"
@@ -157,7 +157,7 @@ impl SessionUi {
     }
 
     /// Changes the document from the backend, saves it and tells the UI.
-    fn update_doc(&self, change: impl FnOnce(&mut ca_core::Document)) -> anyhow::Result<()> {
+    fn update_doc(&self, change: impl FnOnce(&mut jumpgate_core::Document)) -> anyhow::Result<()> {
         let state = self.state();
         let mut doc = state.doc.lock().unwrap();
         let mut next = doc.clone();
@@ -212,7 +212,7 @@ impl SessionUi {
                         match vault.as_mut() {
                             Some(v) => {
                                 let id = uuid::Uuid::new_v4();
-                                v.set(id, ca_core::vault::Secret::with_password(pw.as_str()))?;
+                                v.set(id, jumpgate_core::vault::Secret::with_password(pw.as_str()))?;
                                 Some(id)
                             }
                             None => None,
@@ -225,11 +225,11 @@ impl SessionUi {
                         let name = format!("{username} ({})", info.connection_name);
                         let (user, cred_name) = (username.to_string(), name.clone());
                         self.update_doc(|d| {
-                            d.credentials.push(ca_core::Credential {
+                            d.credentials.push(jumpgate_core::Credential {
                                 id,
                                 name: cred_name,
                                 username: user,
-                                kind: ca_core::CredentialKind::Password,
+                                kind: jumpgate_core::CredentialKind::Password,
                                 key_path: None,
                                 notes: String::new(),
                             });

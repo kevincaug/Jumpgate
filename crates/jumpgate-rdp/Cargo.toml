@@ -1,6 +1,6 @@
 [package]
-name = "ca-rdp"
-description = "Embedded Remote Desktop sessions for ConnectAggregator, built on IronRDP"
+name = "jumpgate-rdp"
+description = "Embedded Remote Desktop sessions for Jumpgate, built on IronRDP"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

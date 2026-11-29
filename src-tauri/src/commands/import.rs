@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use ca_core::import::{self, ImportError, ImportKind, Imported};
-use ca_core::{Document, Protocol};
+use jumpgate_core::import::{self, ImportError, ImportKind, Imported};
+use jumpgate_core::{Document, Protocol};
 use serde::Serialize;
 use tauri::State;
 

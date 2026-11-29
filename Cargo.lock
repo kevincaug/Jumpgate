@@ -695,76 +695,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ca-core"
-version = "0.1.0"
-dependencies = [
- "aes-gcm 0.10.3",
- "anyhow",
- "argon2 0.5.3",
- "base64 0.22.1",
- "chacha20poly1305",
- "csv",
- "keyring",
- "pbkdf2 0.12.2",
- "roxmltree",
- "serde",
- "serde_json",
- "sha1 0.10.7",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
- "zeroize",
- "zip 2.6.1",
-]
-
-[[package]]
-name = "ca-rdp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "hex",
- "ironrdp-cliprdr",
- "ironrdp-connector",
- "ironrdp-core",
- "ironrdp-displaycontrol",
- "ironrdp-dvc",
- "ironrdp-graphics",
- "ironrdp-input",
- "ironrdp-pdu",
- "ironrdp-session",
- "ironrdp-svc",
- "ironrdp-tls",
- "ironrdp-tokio",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "x509-cert",
- "zeroize",
-]
-
-[[package]]
-name = "ca-ssh"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "futures",
- "russh",
- "russh-sftp",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
 name = "cairo-rs"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1007,31 +937,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
-]
-
-[[package]]
-name = "connectaggregator"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "ca-core",
- "ca-rdp",
- "ca-ssh",
- "fontdb",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-updater",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -3502,6 +3407,102 @@ checksum = "a5a3cc660ba5d72bce0b3bb295bf20847ccbb40fd423f3f05b61273672e561fe"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "jumpgate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "fontdb",
+ "jumpgate-core",
+ "jumpgate-rdp",
+ "jumpgate-ssh",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-updater",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "jumpgate-core"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "anyhow",
+ "argon2 0.5.3",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "csv",
+ "keyring",
+ "pbkdf2 0.12.2",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+ "zeroize",
+ "zip 2.6.1",
+]
+
+[[package]]
+name = "jumpgate-rdp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "hex",
+ "ironrdp-cliprdr",
+ "ironrdp-connector",
+ "ironrdp-core",
+ "ironrdp-displaycontrol",
+ "ironrdp-dvc",
+ "ironrdp-graphics",
+ "ironrdp-input",
+ "ironrdp-pdu",
+ "ironrdp-session",
+ "ironrdp-svc",
+ "ironrdp-tls",
+ "ironrdp-tokio",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "x509-cert",
+ "zeroize",
+]
+
+[[package]]
+name = "jumpgate-ssh"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "futures",
+ "russh",
+ "russh-sftp",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

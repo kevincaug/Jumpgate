@@ -1,22 +1,22 @@
 [package]
-name = "connectaggregator"
+name = "jumpgate"
 description = "SSH and RDP connection manager"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-default-run = "connectaggregator"
+default-run = "jumpgate"
 
 [lib]
-name = "connectaggregator_lib"
+name = "jumpgate_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-ca-core = { path = "../crates/ca-core" }
-ca-ssh = { path = "../crates/ca-ssh" }
-ca-rdp = { path = "../crates/ca-rdp" }
+jumpgate-core = { path = "../crates/jumpgate-core" }
+jumpgate-ssh = { path = "../crates/jumpgate-ssh" }
+jumpgate-rdp = { path = "../crates/jumpgate-rdp" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -32,3 +32,6 @@ tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-updater = "2"
 fontdb = "0.24"
+
+[dev-dependencies]
+tempfile = "3"

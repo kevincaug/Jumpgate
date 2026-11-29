@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use ca_core::Document;
+use jumpgate_core::Document;
 use serde::Serialize;
 use tauri::State;
 

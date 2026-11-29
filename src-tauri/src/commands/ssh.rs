@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use ca_core::{Connection, Tunnel, TunnelKind};
-use ca_ssh::forward::{self, Forward};
-use ca_ssh::shell::{open_shell, ShellEvent};
-use ca_ssh::SshConnection;
+use jumpgate_core::{Connection, Tunnel, TunnelKind};
+use jumpgate_ssh::forward::{self, Forward};
+use jumpgate_ssh::shell::{open_shell, ShellEvent};
+use jumpgate_ssh::SshConnection;
 use serde::Serialize;
 use serde_json::json;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -53,7 +53,7 @@ pub async fn ssh_open(
     let task = tokio::spawn(async move {
         let conn = SshConnection::connect(hops, known_hosts, ui).await?;
         let (writer, reader) = open_shell(&conn, &term, cols, rows, startup.as_deref()).await?;
-        Ok::<_, ca_ssh::client::SshError>((conn, writer, reader))
+        Ok::<_, jumpgate_ssh::client::SshError>((conn, writer, reader))
     });
     state.sessions.lock().await.insert(session_id.clone(), SessionSlot::Connecting(task.abort_handle()));
 
@@ -156,7 +156,7 @@ pub async fn session_close(state: State<'_, AppState>, session_id: String) -> Cm
 }
 
 /// The document plus a quick-connect connection, which is never saved.
-pub fn with_adhoc(doc: &ca_core::Document, adhoc: Option<&Connection>) -> ca_core::Document {
+pub fn with_adhoc(doc: &jumpgate_core::Document, adhoc: Option<&Connection>) -> jumpgate_core::Document {
     let mut d = doc.clone();
     if let Some(a) = adhoc {
         d.connections.retain(|c| c.id != a.id);
@@ -289,9 +289,9 @@ pub async fn tunnel_set(state: State<'_, AppState>, session_id: String, tunnel_i
 /// The keys the SSH agent offers, for checking the agent setting. `path` is
 /// the agent path as typed in Settings (empty: the system's agent).
 #[tauri::command]
-pub async fn ssh_agent_keys(path: String) -> CmdResult<Vec<ca_ssh::agent::AgentKey>> {
+pub async fn ssh_agent_keys(path: String) -> CmdResult<Vec<jumpgate_ssh::agent::AgentKey>> {
     let location = crate::settings::SshPrefs { agent_path: path }.agent_location();
-    match ca_ssh::agent::list_keys(&location).await {
+    match jumpgate_ssh::agent::list_keys(&location).await {
         Ok(keys) => Ok(keys),
         Err(e) => bail_cmd!("{e}"),
     }

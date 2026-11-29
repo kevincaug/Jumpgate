@@ -3,14 +3,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use ca_core::store::DocumentStore;
-use ca_core::vault::Vault;
-use ca_core::Document;
-use ca_ssh::forward::Forward;
-use ca_ssh::known_hosts::KnownHosts;
-use ca_ssh::sftp::SftpClient;
-use ca_ssh::shell::ShellWriter;
-use ca_ssh::SshConnection;
+use jumpgate_core::store::DocumentStore;
+use jumpgate_core::vault::Vault;
+use jumpgate_core::Document;
+use jumpgate_ssh::forward::Forward;
+use jumpgate_ssh::known_hosts::KnownHosts;
+use jumpgate_ssh::sftp::SftpClient;
+use jumpgate_ssh::shell::ShellWriter;
+use jumpgate_ssh::SshConnection;
 use tauri::AppHandle;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
@@ -24,13 +24,13 @@ pub struct AppState {
     pub vault_path: PathBuf,
     pub vault: Mutex<Option<Vault>>,
     pub known_hosts: Arc<KnownHosts>,
-    pub rdp_certs: Arc<ca_rdp::cert::CertStore>,
+    pub rdp_certs: Arc<jumpgate_rdp::cert::CertStore>,
     pub prompts: Arc<PromptBroker>,
     pub sessions: tokio::sync::Mutex<HashMap<String, SessionSlot>>,
     pub settings_store: crate::settings::SettingsStore,
     pub settings: Mutex<crate::settings::Settings>,
     /// Running SFTP transfers by the id the UI gave them, to cancel them.
-    pub transfers: Mutex<HashMap<String, ca_ssh::transfer::CancelFlag>>,
+    pub transfers: Mutex<HashMap<String, jumpgate_ssh::transfer::CancelFlag>>,
 }
 
 impl AppState {
@@ -52,7 +52,7 @@ impl AppState {
             settings_store,
             settings,
             known_hosts: Arc::new(KnownHosts::new(data_dir.join("known_hosts"))),
-            rdp_certs: Arc::new(ca_rdp::cert::CertStore::new(data_dir.join("rdp_certificates.json"))),
+            rdp_certs: Arc::new(jumpgate_rdp::cert::CertStore::new(data_dir.join("rdp_certificates.json"))),
             prompts: Arc::new(PromptBroker::new(app)),
             data_dir,
             store,
@@ -75,7 +75,7 @@ pub enum SessionSlot {
 /// An RDP session runs on its own thread; this is how the app talks to it.
 pub struct RdpSession {
     /// Dropping the sender ends the session thread.
-    pub input: tokio::sync::mpsc::UnboundedSender<ca_rdp::Input>,
+    pub input: tokio::sync::mpsc::UnboundedSender<jumpgate_rdp::Input>,
     /// SSH connection used as gateway, kept open for the session's lifetime.
     pub gateway: Option<Arc<SshConnection>>,
 }

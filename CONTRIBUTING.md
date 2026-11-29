@@ -18,7 +18,7 @@ npm run tauri dev        # the app with hot reload
 ```
 
 The [README](README.md) explains the project layout and where the app keeps
-its data (set `CONNECTAGGREGATOR_DATA_DIR` to use a throwaway folder while
+its data (set `JUMPGATE_DATA_DIR` to use a throwaway folder while
 developing).
 
 ## Before opening a pull request
@@ -37,10 +37,10 @@ cargo clippy --workspace --all-targets     # no warnings, please
 
 ### Tests against real servers
 
-- **Live SSH/RDP tests** (`crates/ca-ssh/tests/live.rs`,
-  `crates/ca-rdp/tests/live.rs`) run when the `CA_SSH_TEST_*` /
-  `CA_RDP_TEST_*` variables described at the top of those files point at test
-  servers; otherwise they are skipped.
+- **Live SSH/RDP tests** (`crates/jumpgate-ssh/tests/live.rs`,
+  `crates/jumpgate-rdp/tests/live.rs`) run when the `JUMPGATE_SSH_TEST_*` /
+  `JUMPGATE_RDP_TEST_*` variables described at the top of those files point
+  at test servers; otherwise they are skipped.
 - **End-to-end tests** (`e2e/`) drive the real app through WebDriver against
   local OpenSSH, xrdp and FreeRDP servers. They run on Linux; see
   [e2e/README.md](e2e/README.md) (`e2e/setup-servers.sh` sets the servers up,
@@ -48,7 +48,7 @@ cargo clippy --workspace --all-targets     # no warnings, please
 
 ## Licence
 
-ConnectAggregator is [MIT](LICENSE) licensed. By contributing you agree that
+Jumpgate is [MIT](LICENSE) licensed. By contributing you agree that
 your contribution is licensed under the same terms, and you confirm you have
 the right to contribute it.
 

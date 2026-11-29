@@ -110,7 +110,7 @@ export function buildManifest({ version, notes, pubDate, downloadBase, assets })
 export function versionProblems({ tag, cargoToml, cargoLock, packageJson, tauriConf }) {
   const version = versionFromTag(tag);
   const cargoVersion = /\[workspace\.package\][^[]*?\nversion\s*=\s*"([^"]+)"/.exec(cargoToml)?.[1];
-  const lockVersion = /\nname = "connectaggregator"\nversion = "([^"]+)"/.exec(cargoLock)?.[1];
+  const lockVersion = /\nname = "jumpgate"\nversion = "([^"]+)"/.exec(cargoLock)?.[1];
   const npmVersion = JSON.parse(packageJson).version;
   const pubkey = JSON.parse(tauriConf).plugins?.updater?.pubkey ?? "";
   const problems = [];

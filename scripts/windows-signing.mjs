@@ -92,7 +92,7 @@ export function tauriConfig({ signtool, dlib, metadataFile }) {
             // The certificates last three days; the timestamp keeps signatures valid after that.
             "/tr", "http://timestamp.acs.microsoft.com", "/td", "SHA256",
             "/dlib", dlib, "/dmdf", metadataFile,
-            "/d", "ConnectAggregator",
+            "/d", "Jumpgate",
             "%1",
           ],
         },

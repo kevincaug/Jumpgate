@@ -12,10 +12,10 @@ const OTHER_PUB = fixture("other.key.pub").toString();
 /** update.bin signed with --app-version 0.2.0. */
 const SIG_0_2_0 = fixture("update-0.2.0.bin.sig").toString();
 
-const BASE = "https://github.com/kevincaug/ConnectAggregator-releases/releases/download/v0.2.0";
-const MAC = { name: "ConnectAggregator_0.2.0_universal.app.tar.gz", signature: "MAC" };
-const NSIS = { name: "ConnectAggregator_0.2.0_x64-setup.exe", signature: "NSIS" };
-const MSI = { name: "ConnectAggregator_0.2.0_x64_en-US.msi", signature: "MSI" };
+const BASE = "https://github.com/kevincaug/Jumpgate-releases/releases/download/v0.2.0";
+const MAC = { name: "Jumpgate_0.2.0_universal.app.tar.gz", signature: "MAC" };
+const NSIS = { name: "Jumpgate_0.2.0_x64-setup.exe", signature: "NSIS" };
+const MSI = { name: "Jumpgate_0.2.0_x64_en-US.msi", signature: "MSI" };
 const release = (assets) =>
   buildManifest({ version: "0.2.0", notes: "Faster tunnels", pubDate: "2026-11-27T12:00:00.000Z", downloadBase: BASE, assets });
 
@@ -25,9 +25,9 @@ describe("release manifest", () => {
     expect(m.version).toBe("0.2.0");
     expect(m.notes).toBe("Faster tunnels");
     expect(m.pub_date).toBe("2026-11-27T12:00:00.000Z");
-    const mac = { url: `${BASE}/ConnectAggregator_0.2.0_universal.app.tar.gz`, signature: "MAC" };
-    const nsis = { url: `${BASE}/ConnectAggregator_0.2.0_x64-setup.exe`, signature: "NSIS" };
-    const msi = { url: `${BASE}/ConnectAggregator_0.2.0_x64_en-US.msi`, signature: "MSI" };
+    const mac = { url: `${BASE}/Jumpgate_0.2.0_universal.app.tar.gz`, signature: "MAC" };
+    const nsis = { url: `${BASE}/Jumpgate_0.2.0_x64-setup.exe`, signature: "NSIS" };
+    const msi = { url: `${BASE}/Jumpgate_0.2.0_x64_en-US.msi`, signature: "MSI" };
     expect(m.platforms).toEqual({
       "darwin-aarch64": mac,
       "darwin-x86_64": mac,
@@ -40,8 +40,8 @@ describe("release manifest", () => {
   });
 
   it("encodes file names in download links", () => {
-    const m = release([{ ...MAC, name: "Connect Aggregator.app.tar.gz" }, NSIS]);
-    expect(m.platforms["darwin-aarch64"].url).toBe(`${BASE}/Connect%20Aggregator.app.tar.gz`);
+    const m = release([{ ...MAC, name: "Jumpgate Preview.app.tar.gz" }, NSIS]);
+    expect(m.platforms["darwin-aarch64"].url).toBe(`${BASE}/Jumpgate%20Preview.app.tar.gz`);
   });
 
   it("refuses a release without a macOS update", () => {
@@ -76,25 +76,25 @@ describe("release manifest", () => {
 
   it("reads and verifies the update files of a release folder", () => {
     const dir = mkdtempSync(join(tmpdir(), "assets-"));
-    for (const name of ["ConnectAggregator_0.2.0_universal.app.tar.gz", "ConnectAggregator_0.2.0_x64-setup.exe"]) {
+    for (const name of ["Jumpgate_0.2.0_universal.app.tar.gz", "Jumpgate_0.2.0_x64-setup.exe"]) {
       copyFileSync(new URL("./fixtures/update.bin", import.meta.url), join(dir, name));
       writeFileSync(join(dir, `${name}.sig`), SIG);
     }
-    writeFileSync(join(dir, "ConnectAggregator_0.2.0_universal.dmg"), "installer, not an update");
+    writeFileSync(join(dir, "Jumpgate_0.2.0_universal.dmg"), "installer, not an update");
     const assets = readAssets(dir, PUB);
     expect(assets.map((a) => a.name).sort()).toEqual([
-      "ConnectAggregator_0.2.0_universal.app.tar.gz",
-      "ConnectAggregator_0.2.0_x64-setup.exe",
+      "Jumpgate_0.2.0_universal.app.tar.gz",
+      "Jumpgate_0.2.0_x64-setup.exe",
     ]);
     expect(assets[0].signature).toBe(SIG.trim());
-    expect(() => readAssets(dir, OTHER_PUB)).toThrow(/ConnectAggregator_0\.2\.0_.*different key/);
+    expect(() => readAssets(dir, OTHER_PUB)).toThrow(/Jumpgate_0\.2\.0_.*different key/);
   });
 
   it("checks every place the version is written, and the public key", () => {
     const files = (v, lockV = v, pubkey = "KEY") => ({
       cargoToml: `[workspace]\nmembers = []\n\n[workspace.package]\nversion = "${v}"\nedition = "2021"\n`,
-      cargoLock: `[[package]]\nname = "ca-core"\nversion = "${lockV}"\n\n[[package]]\nname = "connectaggregator"\nversion = "${lockV}"\ndependencies = []\n`,
-      packageJson: JSON.stringify({ name: "connectaggregator", version: v }),
+      cargoLock: `[[package]]\nname = "jumpgate-core"\nversion = "${lockV}"\n\n[[package]]\nname = "jumpgate"\nversion = "${lockV}"\ndependencies = []\n`,
+      packageJson: JSON.stringify({ name: "jumpgate", version: v }),
       tauriConf: JSON.stringify({ plugins: { updater: { pubkey } } }),
     });
     expect(versionProblems({ tag: "v0.2.0", ...files("0.2.0") })).toEqual([]);

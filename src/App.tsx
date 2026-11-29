@@ -128,7 +128,7 @@ export default function App() {
   const [prompts, setPrompts] = useState<PromptRequest[]>([]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem("ca.sidebarWidth")) || 280);
+  const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem("jumpgate.sidebarWidth")) || 280);
   const [settings, setSettings] = useState<AppSettings>(() => ({ ...DEFAULT_SETTINGS, theme: cachedThemeMode() }));
   const theme = useEffectiveTheme(settings.theme);
   const [update, setUpdate] = useState<UpdateStatus>({ state: "idle" });
@@ -364,7 +364,7 @@ export default function App() {
     (tab: Tab, text: string, from?: string) => {
       const targets = tab.broadcast ? tab.panes : tab.panes.filter((p) => p.sessionId === (from ?? tab.activePane));
       for (const p of targets) {
-        if (p.status === "connected" && connOf(p)?.protocol === "ssh") void api.sshInput(p.sessionId, text).catch(() => {});
+        if (p.status === "connected" && connOf(p)?.protocol === "ssh") api.sshInput(p.sessionId, text);
       }
     },
     [connOf],
@@ -644,7 +644,7 @@ export default function App() {
             const up = () => {
               window.removeEventListener("mousemove", move);
               window.removeEventListener("mouseup", up);
-              setSidebarWidth((w) => (localStorage.setItem("ca.sidebarWidth", String(w)), w));
+              setSidebarWidth((w) => (localStorage.setItem("jumpgate.sidebarWidth", String(w)), w));
             };
             window.addEventListener("mousemove", move);
             window.addEventListener("mouseup", up);
@@ -693,7 +693,7 @@ export default function App() {
             {tabs.length === 0 && (
               <div className="welcome">
                 <div className="card">
-                  <h1>ConnectAggregator</h1>
+                  <h1>Jumpgate</h1>
                   <div className="hint" title={info?.dataDir}>
                     Version {info?.version}
                   </div>

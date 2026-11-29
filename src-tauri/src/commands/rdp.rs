@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ca_core::Protocol;
-use ca_rdp::cert::CertPrompt;
-use ca_rdp::session::{CertVerifier, Stream};
-use ca_rdp::{Input, Output, RdpParams};
-use ca_ssh::client::{LoginPrompt, SecretKind, SecretPrompt};
-use ca_ssh::{Interaction, SshConnection};
+use jumpgate_core::Protocol;
+use jumpgate_rdp::cert::CertPrompt;
+use jumpgate_rdp::session::{CertVerifier, Stream};
+use jumpgate_rdp::{Input, Output, RdpParams};
+use jumpgate_ssh::client::{LoginPrompt, SecretKind, SecretPrompt};
+use jumpgate_ssh::{Interaction, SshConnection};
 use serde::Deserialize;
 use serde_json::json;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -49,7 +49,7 @@ enum AttemptError {
 }
 
 /// Opens an embedded RDP session. Screen updates arrive on `on_event` as
-/// binary messages (see `ca_rdp::session::encode_frame`); everything else as
+/// binary messages (see `jumpgate_rdp::session::encode_frame`); everything else as
 /// JSON objects with a `type` field.
 ///
 /// A missing user name or password is asked for first; if the server
@@ -64,7 +64,7 @@ pub async fn rdp_open(
     height: u16,
     scale_factor: u32,
     on_event: Channel<InvokeResponseBody>,
-    adhoc: Option<ca_core::Connection>,
+    adhoc: Option<jumpgate_core::Connection>,
 ) -> CmdResult<()> {
     let (conn, hops, mut username, mut password, infos) = {
         let doc = crate::commands::ssh::with_adhoc(&state.doc.lock().unwrap(), adhoc.as_ref());
@@ -232,7 +232,7 @@ async fn attempt_session(
                             (Box::new(tcp), addr)
                         }
                     };
-                    ca_rdp::connect(stream, client_addr, &params, &certs, &verifier, skip_cert).await
+                    jumpgate_rdp::connect(stream, client_addr, &params, &certs, &verifier, skip_cert).await
                 };
                 let connected = tokio::select! {
                     r = work => r,
@@ -244,8 +244,8 @@ async fn attempt_session(
                         c
                     }
                     Err(e) => {
-                        let err = match e.downcast_ref::<ca_rdp::session::RdpError>() {
-                            Some(ca_rdp::session::RdpError::LogonFailed(reason)) => AttemptError::Logon(reason.clone()),
+                        let err = match e.downcast_ref::<jumpgate_rdp::session::RdpError>() {
+                            Some(jumpgate_rdp::session::RdpError::LogonFailed(reason)) => AttemptError::Logon(reason.clone()),
                             _ => AttemptError::Other(format!("{e:#}")),
                         };
                         let _ = ready_tx.send(Err(err));
@@ -267,9 +267,9 @@ async fn attempt_session(
                     Output::ClipboardText(text) => send_json(&ev, json!({ "type": "clipboard", "text": text })),
                 };
                 // From here on, closing the input channel ends the session.
-                let result = ca_rdp::run(connected, input_rx, emit).await;
+                let result = jumpgate_rdp::run(connected, input_rx, emit).await;
                 let reason = match result {
-                    Ok(ca_rdp::Ended::Disconnected(r)) => r,
+                    Ok(jumpgate_rdp::Ended::Disconnected(r)) => r,
                     Err(e) => format!("{e:#}"),
                 };
                 send_json(&events, json!({ "type": "closed", "reason": reason }));
@@ -357,5 +357,5 @@ pub async fn rdp_input(state: State<'_, AppState>, session_id: String, events: V
 fn hostname() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "ConnectAggregator".into())
+        .unwrap_or_else(|_| "Jumpgate".into())
 }

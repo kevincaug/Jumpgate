@@ -1,6 +1,6 @@
 [package]
-name = "ca-core"
-description = "Connection documents, credential vault and importers for ConnectAggregator"
+name = "jumpgate-core"
+description = "Connection documents, credential vault and importers for Jumpgate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

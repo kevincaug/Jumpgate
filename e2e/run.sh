@@ -4,8 +4,8 @@
 # and `npx tauri build --debug --no-bundle`.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK=${E2E_WORK:-/tmp/ca-e2e}
-APP="$ROOT/target/debug/connectaggregator"
+WORK=${E2E_WORK:-/tmp/jumpgate-e2e}
+APP="$ROOT/target/debug/jumpgate"
 export E2E_WORK=$WORK E2E_SAMPLE="$ROOT/e2e/fixtures/confCons.xml"
 mkdir -p "$WORK/shots"
 export DISPLAY=${DISPLAY:-:99}
@@ -16,7 +16,7 @@ run() { # name script
   rm -rf "$data" && mkdir -p "$data"
   node "$ROOT/e2e/seed.mjs" "$data/connections.json" "$WORK/sshd/client_ed25519"
   pkill -x tauri-driver || true
-  CONNECTAGGREGATOR_DATA_DIR="$data" tauri-driver >"$WORK/driver-$1.log" 2>&1 &
+  JUMPGATE_DATA_DIR="$data" tauri-driver >"$WORK/driver-$1.log" 2>&1 &
   sleep 1
   node "$ROOT/e2e/$2" "$APP" "$WORK/shots"
 }
@@ -35,7 +35,7 @@ run files files.mjs
 mkdir -p "$WORK/upd"
 npx tauri signer generate --ci -p "" -f -w "$WORK/upd/good.key" >/dev/null
 npx tauri signer generate --ci -p "" -f -w "$WORK/upd/bad.key" >/dev/null
-CONNECTAGGREGATOR_UPDATE_ENDPOINT=http://127.0.0.1:17654/latest.json \
-CONNECTAGGREGATOR_UPDATE_PUBKEY="$(cat "$WORK/upd/good.key.pub")" \
+JUMPGATE_UPDATE_ENDPOINT=http://127.0.0.1:17654/latest.json \
+JUMPGATE_UPDATE_PUBKEY="$(cat "$WORK/upd/good.key.pub")" \
 E2E_UPDATE_DIR="$WORK/upd" run updates updates.mjs
 echo "screenshots in $WORK/shots"

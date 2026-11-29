@@ -1,9 +1,9 @@
 //! Tries one RDP logon and prints the outcome (for checking error reporting).
-//! Usage: cargo run -p ca-rdp --example probe -- <port> <user> <password>
+//! Usage: cargo run -p jumpgate-rdp --example probe -- <port> <user> <password>
 use async_trait::async_trait;
-use ca_rdp::cert::{CertPrompt, CertStore};
-use ca_rdp::session::CertVerifier;
-use ca_rdp::{connect, RdpParams};
+use jumpgate_rdp::cert::{CertPrompt, CertStore};
+use jumpgate_rdp::session::CertVerifier;
+use jumpgate_rdp::{connect, RdpParams};
 
 struct Accept;
 #[async_trait]
@@ -34,6 +34,6 @@ async fn main() {
     let store = CertStore::new(std::env::temp_dir().join("ca-probe-certs.json"));
     match connect(tcp, addr, &params, &store, &Accept, true).await {
         Ok(c) => println!("OK {:?}", c.desktop_size()),
-        Err(e) => println!("ERR [logon_failed={}] {e:#}", e.downcast_ref::<ca_rdp::session::RdpError>().is_some_and(|e| matches!(e, ca_rdp::session::RdpError::LogonFailed(_)))),
+        Err(e) => println!("ERR [logon_failed={}] {e:#}", e.downcast_ref::<jumpgate_rdp::session::RdpError>().is_some_and(|e| matches!(e, jumpgate_rdp::session::RdpError::LogonFailed(_)))),
     }
 }

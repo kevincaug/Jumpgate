@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASES_REPO: kevincaug/ConnectAggregator-releases
+  RELEASES_REPO: kevincaug/Jumpgate-releases
 
 jobs:
   check:
@@ -157,7 +157,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = @(Get-Item target\release\connectaggregator.exe, target\release\bundle\nsis\*-setup.exe, target\release\bundle\msi\*.msi)
+          $files = @(Get-Item target\release\jumpgate.exe, target\release\bundle\nsis\*-setup.exe, target\release\bundle\msi\*.msi)
           if ($files.Count -ne 3) { throw "expected the app, one setup .exe and one .msi, found: $($files.Name -join ', ')" }
           foreach ($f in $files) {
             $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
@@ -247,7 +247,7 @@ jobs:
           # A draft left by an earlier failed run is reused.
           gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1 \
             || gh release create "$TAG" --repo "$RELEASES_REPO" --draft --target main \
-                 --title "ConnectAggregator $VERSION" --notes-file notes.md
+                 --title "Jumpgate $VERSION" --notes-file notes.md
           gh release upload "$TAG" release/* latest.json --repo "$RELEASES_REPO" --clobber
       - name: Publish
         env:

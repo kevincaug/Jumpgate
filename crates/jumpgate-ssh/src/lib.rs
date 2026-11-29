@@ -1,4 +1,4 @@
-//! SSH client layer for ConnectAggregator, built on `russh`.
+//! SSH client layer for Jumpgate, built on `russh`.
 //!
 //! * [`client`]: connecting (directly or through a chain of jump hosts),
 //!   host-key verification and authentication.

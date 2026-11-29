@@ -132,7 +132,7 @@ export function TerminalTab(props: Props) {
 
     const input = term.onData((data) => {
       if (onInputRef.current) onInputRef.current(data);
-      else if (statusRef.current === "connected") void api.sshInput(sessionId, data).catch(() => {});
+      else if (statusRef.current === "connected") api.sshInput(sessionId, data);
     });
     const resize = term.onResize(({ cols, rows }) => {
       if (statusRef.current === "connected") void api.sshResize(sessionId, cols, rows).catch(() => {});
@@ -284,7 +284,7 @@ export function TerminalTab(props: Props) {
   const sendSnippet = (s: Snippet) => {
     const text = s.text.replace(/\r?\n/g, "\r") + (s.run ? "\r" : "");
     if (onInputRef.current) onInputRef.current(text);
-    else void api.sshInput(sessionId, text).catch(() => {});
+    else api.sshInput(sessionId, text);
     setSnippetsOpen(false);
     termRef.current?.focus();
   };

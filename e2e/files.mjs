@@ -101,7 +101,7 @@ try {
   // Answer native dialogs from the queue (see src/lib/dialogs.ts).
   await s.exec(`
     window.__dialogAnswers = []; window.__dialogLog = [];
-    window.__caDialogs = (kind, arg) => {
+    window.__jumpgateDialogs = (kind, arg) => {
       window.__dialogLog.push({ kind, arg });
       const a = window.__dialogAnswers.shift();
       return Promise.resolve(kind === 'confirm' ? a === true : (a ?? null));

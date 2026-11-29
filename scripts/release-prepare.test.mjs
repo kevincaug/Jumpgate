@@ -11,13 +11,13 @@ const SCRIPT = fileURLToPath(new URL("./release-prepare.sh", import.meta.url));
 function downloaded() {
   const dir = mkdtempSync(join(tmpdir(), "release-"));
   const files = [
-    "dmg/ConnectAggregator_0.2.0_universal.dmg",
-    "macos/ConnectAggregator.app.tar.gz",
-    "macos/ConnectAggregator.app.tar.gz.sig",
-    "nsis/ConnectAggregator_0.2.0_x64-setup.exe",
-    "nsis/ConnectAggregator_0.2.0_x64-setup.exe.sig",
-    "msi/ConnectAggregator_0.2.0_x64_en-US.msi",
-    "msi/ConnectAggregator_0.2.0_x64_en-US.msi.sig",
+    "dmg/Jumpgate_0.2.0_universal.dmg",
+    "macos/Jumpgate.app.tar.gz",
+    "macos/Jumpgate.app.tar.gz.sig",
+    "nsis/Jumpgate_0.2.0_x64-setup.exe",
+    "nsis/Jumpgate_0.2.0_x64-setup.exe.sig",
+    "msi/Jumpgate_0.2.0_x64_en-US.msi",
+    "msi/Jumpgate_0.2.0_x64_en-US.msi.sig",
   ];
   for (const f of files) {
     mkdirSync(join(dir, f, ".."), { recursive: true });
@@ -31,19 +31,19 @@ describe("release-prepare.sh", () => {
     const dir = downloaded();
     execFileSync("bash", [SCRIPT, dir, "0.2.0"], { stdio: "pipe" });
     expect(readdirSync(dir).sort()).toEqual([
-      "ConnectAggregator_0.2.0_universal.app.tar.gz",
-      "ConnectAggregator_0.2.0_universal.app.tar.gz.sig",
-      "ConnectAggregator_0.2.0_universal.dmg",
-      "ConnectAggregator_0.2.0_x64-setup.exe",
-      "ConnectAggregator_0.2.0_x64-setup.exe.sig",
-      "ConnectAggregator_0.2.0_x64_en-US.msi",
-      "ConnectAggregator_0.2.0_x64_en-US.msi.sig",
+      "Jumpgate_0.2.0_universal.app.tar.gz",
+      "Jumpgate_0.2.0_universal.app.tar.gz.sig",
+      "Jumpgate_0.2.0_universal.dmg",
+      "Jumpgate_0.2.0_x64-setup.exe",
+      "Jumpgate_0.2.0_x64-setup.exe.sig",
+      "Jumpgate_0.2.0_x64_en-US.msi",
+      "Jumpgate_0.2.0_x64_en-US.msi.sig",
     ]);
   });
 
   it("fails when two files would get the same name", () => {
     const dir = downloaded();
-    writeFileSync(join(dir, "ConnectAggregator_0.2.0_universal.dmg"), "duplicate");
+    writeFileSync(join(dir, "Jumpgate_0.2.0_universal.dmg"), "duplicate");
     expect(() => execFileSync("bash", [SCRIPT, dir, "0.2.0"], { stdio: "pipe" })).toThrow();
   });
 });

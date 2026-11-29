@@ -1,5 +1,5 @@
 // Native file pickers and confirmations. End-to-end tests can't click native
-// dialogs, so they answer them by setting `window.__caDialogs`; nothing sets
+// dialogs, so they answer them by setting `window.__jumpgateDialogs`; nothing sets
 // it otherwise (and script running in the app could call its commands anyway).
 import {
   confirm as nativeConfirm,
@@ -11,7 +11,7 @@ import {
 } from "@tauri-apps/plugin-dialog";
 
 type Answerer = (kind: "open" | "save" | "confirm", arg: unknown) => Promise<unknown>;
-const answerer = () => (window as unknown as { __caDialogs?: Answerer }).__caDialogs;
+const answerer = () => (window as unknown as { __jumpgateDialogs?: Answerer }).__jumpgateDialogs;
 
 /** Picks files or folders; `null` when cancelled. */
 export async function pick(options: OpenDialogOptions): Promise<string | string[] | null> {
