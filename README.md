@@ -76,6 +76,14 @@ SSH uses [russh](https://github.com/Eugeny/russh), Remote Desktop uses
   including saved passwords), `.rdp` files, `~/.ssh/config` (ProxyJump and port forwards
   included, as are `ForwardAgent` and `IdentityAgent none`) and CSV
   spreadsheets
+- Export a folder (right-click it) or everything (right-click the empty part
+  of the tree, or search "Export") to a `.jumpgate` file, for a backup or
+  another computer: folders, connections, the credentials they use and the
+  jump hosts they go through, even from other folders (and snippets, when
+  exporting everything). Saved passwords and
+  keys can be included; they stay encrypted, and importing them needs the
+  master password you had when exporting. Import the file with **Import ›
+  Jumpgate export**; it lands next to what is there, never over it
 
 **Not yet**
 

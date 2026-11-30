@@ -1,13 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
 import { errorText } from "../lib/api";
+import { pick } from "../lib/dialogs";
 import type { Document, Protocol, VaultStatus } from "../lib/types";
 import { Modal } from "./Modal";
 
-type Kind = "royalTs" | "mRemoteNg" | "rdpFiles" | "sshConfig" | "csv";
+type Kind = "jumpgate" | "royalTs" | "mRemoteNg" | "rdpFiles" | "sshConfig" | "csv";
 
 const SOURCES: { kind: Kind; label: string; hint: string; extensions: string[]; multiple?: boolean }[] = [
+  { kind: "jumpgate", label: "Jumpgate export", hint: "A .jumpgate file exported from Jumpgate: folders, connections, credentials and, if they were included, saved passwords (unlocked with the master password used for the export).", extensions: ["jumpgate"] },
   { kind: "royalTs", label: "Royal TS / Royal TSX", hint: "A Royal TS document (.rtsz): folders, connections and credentials with their user names. Royal keeps passwords encrypted, so you enter them once when connecting.", extensions: ["rtsz", "rtsx", "xml"] },
   { kind: "mRemoteNg", label: "mRemoteNG", hint: "confCons.xml, including saved passwords.", extensions: ["xml"] },
   { kind: "rdpFiles", label: "Remote Desktop files", hint: "One or more .rdp files saved by mstsc or the Windows App.", extensions: ["rdp"], multiple: true },
@@ -32,6 +33,8 @@ type Preview =
       folders: number;
       credentials: number;
       passwords: number;
+      /** Passwords that need the master password used for the export. */
+      lockedPasswords: number;
       warnings: string[];
       rows: PreviewRow[];
       suggestedName: string | null;
@@ -45,9 +48,11 @@ interface Props {
 }
 
 export function ImportDialog({ vault, onOpenVault, onImported, onClose }: Props) {
-  const [kind, setKind] = useState<Kind>("royalTs");
+  const [kind, setKind] = useState<Kind>("jumpgate");
   const [paths, setPaths] = useState<string[]>([]);
   const [masterPassword, setMasterPassword] = useState("");
+  /** The master password the current preview was read with. */
+  const [openedWith, setOpenedWith] = useState("");
   const [needsPassword, setNeedsPassword] = useState(false);
   const [preview, setPreview] = useState<Extract<Preview, { status: "ok" }> | null>(null);
   const [folderName, setFolderName] = useState("");
@@ -62,12 +67,14 @@ export function ImportDialog({ vault, onOpenVault, onImported, onClose }: Props)
     try {
       const p = await invoke<Preview>("import_preview", { kind, paths: files, password: password || null });
       if (p.status === "needsPassword") {
-        setNeedsPassword(true);
+        // With a preview showing (a Jumpgate export), only its passwords are locked.
+        if (!preview) setNeedsPassword(true);
         if (password) setError("That master password did not work.");
       } else {
         setNeedsPassword(false);
+        setOpenedWith(password ?? "");
+        if (!preview) setFolderName(p.suggestedName?.trim() || `Imported from ${source.label}`);
         setPreview(p);
-        setFolderName(p.suggestedName?.trim() || `Imported from ${source.label}`);
       }
     } catch (e) {
       setError(errorText(e));
@@ -82,10 +89,10 @@ export function ImportDialog({ vault, onOpenVault, onImported, onClose }: Props)
       const def = await invoke<string | null>("default_ssh_config");
       const picked = def
         ? [def]
-        : ((await open({ title: "Choose an SSH config file", multiple: false })) as string | null);
+        : ((await pick({ title: "Choose an SSH config file", multiple: false })) as string | null);
       files = Array.isArray(picked) ? picked : picked ? [picked] : [];
     } else {
-      const picked = await open({
+      const picked = await pick({
         title: `Choose ${source.label} file${source.multiple ? "s" : ""}`,
         multiple: !!source.multiple,
         filters: source.extensions.length ? [{ name: source.label, extensions: source.extensions }] : undefined,
@@ -96,6 +103,7 @@ export function ImportDialog({ vault, onOpenVault, onImported, onClose }: Props)
     setPaths(files);
     setPreview(null);
     setMasterPassword("");
+    setOpenedWith("");
     void load(files);
   };
 
@@ -107,7 +115,7 @@ export function ImportDialog({ vault, onOpenVault, onImported, onClose }: Props)
       const doc = await invoke<Document>("import_apply", {
         kind,
         paths,
-        password: masterPassword || null,
+        password: openedWith || null,
         folderName,
         importPasswords: importPasswords && preview.passwords > 0,
       });
@@ -167,7 +175,7 @@ export function ImportDialog({ vault, onOpenVault, onImported, onClose }: Props)
           </div>
           {needsPassword && (
             <form className="form" style={{ marginTop: 14 }} onSubmit={(e) => (e.preventDefault(), void load(paths, masterPassword))}>
-              <div className="full hint">This mRemoteNG file is protected with a master password.</div>
+              <div className="full hint">This {source.label} file is protected with a master password.</div>
               <label>Master password</label>
               <div className="row">
                 <input type="password" autoFocus value={masterPassword} onChange={(e) => setMasterPassword(e.target.value)} />
@@ -183,12 +191,29 @@ export function ImportDialog({ vault, onOpenVault, onImported, onClose }: Props)
       {preview && (
         <>
           <p style={{ marginTop: 0 }}>
-            Found <b>{preview.ssh}</b> SSH and <b>{preview.rdp}</b> Remote Desktop connections in {preview.folders} folders
-            {preview.credentials > 0 && <>, with {preview.credentials} credentials</>}.
+            Found <b>{preview.ssh}</b> SSH and <b>{preview.rdp}</b> Remote Desktop connections
+            {preview.folders > 0 && <> in {preview.folders} folder{preview.folders > 1 ? "s" : ""}</>}
+            {preview.credentials > 0 && <>, with {preview.credentials} credential{preview.credentials > 1 ? "s" : ""}</>}.
           </p>
           <div className="form">
             <label>Put them in</label>
             <input type="text" value={folderName} onChange={(e) => setFolderName(e.target.value)} />
+            {preview.lockedPasswords > 0 && (
+              <>
+                <span />
+                <span className="hint">
+                  This export includes {preview.lockedPasswords} saved password{preview.lockedPasswords > 1 ? "s" : ""}, encrypted
+                  with the master password used when it was made. Without it, the connections come without their passwords.
+                </span>
+                <label>Master password</label>
+                <form className="row" onSubmit={(e) => (e.preventDefault(), void load(paths, masterPassword))}>
+                  <input type="password" value={masterPassword} onChange={(e) => setMasterPassword(e.target.value)} />
+                  <button type="submit" disabled={!masterPassword || busy}>
+                    Unlock
+                  </button>
+                </form>
+              </>
+            )}
             {preview.passwords > 0 && (
               <>
                 <span />

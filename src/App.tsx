@@ -7,6 +7,7 @@ import { ConnectionEditor } from "./components/ConnectionEditor";
 import { ContextMenu, type MenuItem, type MenuState } from "./components/ContextMenu";
 import { CredentialsDialog } from "./components/CredentialsDialog";
 import { FolderDialog } from "./components/FolderDialog";
+import { ExportDialog } from "./components/ExportDialog";
 import { ImportDialog } from "./components/ImportDialog";
 import { PromptDialog } from "./components/PromptDialog";
 import { RdpTab } from "./components/RdpTab";
@@ -18,6 +19,7 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { VaultDialog } from "./components/VaultDialog";
 import { api, errorText, type AppInfo } from "./lib/api";
 import { AppearanceContext } from "./lib/appearance";
+import { exportCounts } from "./lib/exportFile";
 import {
   computeLayout,
   equalize,
@@ -79,6 +81,7 @@ type Dialog =
   | { kind: "connection"; connection: Connection; isNew: boolean }
   | { kind: "credentials" }
   | { kind: "import" }
+  | { kind: "export"; folder: Folder | null }
   | { kind: "settings" }
   | { kind: "snippets" }
   | { kind: "vault"; reason?: string; then?: () => void }
@@ -487,6 +490,8 @@ export default function App() {
     newConnection: (protocol, parentId) => pushDialog({ kind: "connection", connection: newConnection(protocol, parentId), isNew: true }),
     newFolder: (parentId) => pushDialog({ kind: "folder", folder: { id: newId(), name: "", parentId, sort: 0, color: null }, isNew: true }),
     renameFolder: (f) => pushDialog({ kind: "folder", folder: f, isNew: false }),
+    exportFolder: (f) => pushDialog({ kind: "export", folder: f }),
+    exportAll: () => pushDialog({ kind: "export", folder: null }),
     deleteFolder: async (f) => {
       if (await confirm(`Delete the folder "${f.name}" and everything in it?`, { title: "Delete folder", kind: "warning" })) {
         void updateDoc((d) => deleteFolder(d, f.id));
@@ -568,6 +573,7 @@ export default function App() {
     { label: "Snippets…", run: () => pushDialog({ kind: "snippets" }) },
     { label: "Credentials…", run: () => pushDialog({ kind: "credentials" }) },
     { label: "Import connections…", run: () => pushDialog({ kind: "import" }) },
+    { label: "Export all connections…", run: () => pushDialog({ kind: "export", folder: null }) },
     { label: "Settings…", run: () => pushDialog({ kind: "settings" }) },
     { label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", run: () => updateSettings((s) => ({ ...s, theme: theme === "dark" ? "light" : "dark" })) },
     ...(current
@@ -843,6 +849,18 @@ export default function App() {
               setDoc(d);
               popDialog();
               notify(`Imported ${count} connections.`);
+            }}
+          />
+        )}
+        {dialog?.kind === "export" && (
+          <ExportDialog
+            folder={dialog.folder}
+            vault={vault}
+            onOpenVault={() => pushDialog({ kind: "vault" })}
+            onClose={popDialog}
+            onExported={(s, path) => {
+              popDialog();
+              notify(`Exported ${exportCounts(s)}. Saved to ${path}.`);
             }}
           />
         )}

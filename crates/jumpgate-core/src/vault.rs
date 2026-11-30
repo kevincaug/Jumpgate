@@ -162,35 +162,28 @@ impl Vault {
     }
 
     fn open_with_key(path: PathBuf, file: VaultFile, key: Zeroizing<[u8; 32]>) -> Result<Self> {
-        let nonce_bytes = B64.decode(&file.nonce).context("corrupt vault nonce")?;
-        if nonce_bytes.len() != 24 {
-            bail!("corrupt vault nonce");
-        }
-        let data = B64.decode(&file.data).context("corrupt vault data")?;
-        let cipher = XChaCha20Poly1305::new(key.as_ref().into());
-        let plain = Zeroizing::new(
-            cipher
-                .decrypt(XNonce::from_slice(&nonce_bytes), data.as_ref())
-                .map_err(|_| anyhow!("decryption failed"))?,
-        );
-        let secrets: HashMap<Uuid, Secret> = serde_json::from_slice(&plain).context("corrupt vault contents")?;
+        let secrets = decrypt_secrets(&key, &file.nonce, &file.data)?;
         Ok(Self { path, id: file.id, kdf: file.kdf, key, secrets })
     }
 
     pub fn save(&self) -> Result<()> {
-        let plain = Zeroizing::new(serde_json::to_vec(&self.secrets)?);
-        let cipher = XChaCha20Poly1305::new(self.key.as_ref().into());
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-        let data = cipher.encrypt(&nonce, plain.as_ref()).map_err(|_| anyhow!("encryption failed"))?;
-        let file = VaultFile {
-            format: FORMAT.into(),
-            version: 1,
-            id: self.id,
-            kdf: self.kdf.clone(),
-            nonce: B64.encode(nonce),
-            data: B64.encode(data),
-        };
+        let (nonce, data) = encrypt_secrets(&self.key, &self.secrets)?;
+        let file = VaultFile { format: FORMAT.into(), version: 1, id: self.id, kdf: self.kdf.clone(), nonce, data };
         write_atomic(&self.path, &serde_json::to_vec_pretty(&file)?, true)
+    }
+
+    /// The secrets of `ids` (those that have any) encrypted with this vault's
+    /// key, for an export file: the master password opens them again, the one
+    /// the vault has now, even after it is changed. `None` when none of them
+    /// has a secret.
+    pub fn seal(&self, ids: &[Uuid]) -> Result<Option<SealedSecrets>> {
+        let chosen: HashMap<Uuid, Secret> =
+            ids.iter().filter_map(|id| self.secrets.get(id).map(|s| (*id, s.clone()))).collect();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        let (nonce, data) = encrypt_secrets(&self.key, &chosen)?;
+        Ok(Some(SealedSecrets { kdf: self.kdf.clone(), count: chosen.len(), nonce, data }))
     }
 
     /// Re-encrypts the vault under a new master password.
@@ -256,6 +249,51 @@ impl Vault {
         }
         Ok(())
     }
+}
+
+/// Secrets sealed with a vault's key ([`Vault::seal`]); they open with the
+/// master password the vault had when they were sealed.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SealedSecrets {
+    kdf: KdfParams,
+    /// How many credentials have secrets in here (shown before opening).
+    count: usize,
+    nonce: String,
+    data: String,
+}
+
+impl SealedSecrets {
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// The secrets by credential id; fails on a wrong password.
+    pub fn open(&self, password: &str) -> Result<HashMap<Uuid, Secret>> {
+        let key = self.kdf.derive(password)?;
+        decrypt_secrets(&key, &self.nonce, &self.data).map_err(|_| anyhow!("wrong master password"))
+    }
+}
+
+fn encrypt_secrets(key: &[u8; 32], secrets: &HashMap<Uuid, Secret>) -> Result<(String, String)> {
+    let plain = Zeroizing::new(serde_json::to_vec(secrets)?);
+    let cipher = XChaCha20Poly1305::new(key.into());
+    let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+    let data = cipher.encrypt(&nonce, plain.as_ref()).map_err(|_| anyhow!("encryption failed"))?;
+    Ok((B64.encode(nonce), B64.encode(data)))
+}
+
+fn decrypt_secrets(key: &[u8; 32], nonce: &str, data: &str) -> Result<HashMap<Uuid, Secret>> {
+    let nonce_bytes = B64.decode(nonce).context("corrupt vault nonce")?;
+    if nonce_bytes.len() != 24 {
+        bail!("corrupt vault nonce");
+    }
+    let data = B64.decode(data).context("corrupt vault data")?;
+    let cipher = XChaCha20Poly1305::new(key.into());
+    let plain = Zeroizing::new(
+        cipher.decrypt(XNonce::from_slice(&nonce_bytes), data.as_ref()).map_err(|_| anyhow!("decryption failed"))?,
+    );
+    serde_json::from_slice(&plain).context("corrupt vault contents")
 }
 
 fn read_file(path: &Path) -> Result<VaultFile> {
@@ -386,6 +424,44 @@ mod tests {
         std::fs::write(&path, raw.replace("\"jumpgate-vault\"", "\"other-vault\"")).unwrap();
         let err = Vault::unlock(&path, "pw").err().expect("another format is refused");
         assert!(err.to_string().contains("not a Jumpgate vault"), "{err}");
+    }
+
+    #[test]
+    fn sealed_secrets_open_with_the_master_password_and_hold_only_what_was_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Vault::create(dir.path().join("v.json"), "pw").unwrap();
+        let (a, b, none) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        v.set(a, Secret::with_password("first-secret-password")).unwrap();
+        v.set(b, Secret::with_password("second-secret-password")).unwrap();
+
+        let sealed = v.seal(&[a, none]).unwrap().expect("a has a secret");
+        assert_eq!(sealed.count(), 1);
+        let json = serde_json::to_string(&sealed).unwrap();
+        assert!(!json.contains("secret-password"), "sealed secrets are encrypted: {json}");
+
+        let opened = serde_json::from_str::<SealedSecrets>(&json).unwrap().open("pw").unwrap();
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[&a].password.as_deref(), Some("first-secret-password"));
+        assert!(sealed.open("wrong").is_err());
+    }
+
+    #[test]
+    fn sealing_credentials_without_secrets_gives_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::create(dir.path().join("v.json"), "pw").unwrap();
+        assert!(v.seal(&[Uuid::new_v4()]).unwrap().is_none());
+    }
+
+    #[test]
+    fn sealed_secrets_keep_the_master_password_they_were_sealed_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Vault::create(dir.path().join("v.json"), "old").unwrap();
+        let a = Uuid::new_v4();
+        v.set(a, Secret::with_password("pa")).unwrap();
+        let sealed = v.seal(&[a]).unwrap().unwrap();
+        v.change_password("new").unwrap();
+        assert!(sealed.open("new").is_err());
+        assert_eq!(sealed.open("old").unwrap()[&a].password.as_deref(), Some("pa"));
     }
 
     /// A keychain entry in memory.

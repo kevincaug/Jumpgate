@@ -12,6 +12,8 @@ export interface TreeActions {
   newFolder: (parentId: string | null) => void;
   renameFolder: (f: Folder) => void;
   deleteFolder: (f: Folder) => void;
+  exportFolder: (f: Folder) => void;
+  exportAll: () => void;
   move: (itemId: string, parentId: string | null) => void;
   toggleFavorite: (c: Connection) => void;
   /** Open the search / quick connect palette. */
@@ -99,6 +101,7 @@ export function Sidebar({ doc, actions, openMenu, footer, width, recent }: Props
         ...newItems(f.id),
         "separator",
         { label: "Edit folder…", onClick: () => actions.renameFolder(f) },
+        { label: "Export folder…", onClick: () => actions.exportFolder(f) },
         { label: "Delete folder…", danger: true, onClick: () => actions.deleteFolder(f) },
       ],
     });
@@ -162,6 +165,7 @@ export function Sidebar({ doc, actions, openMenu, footer, width, recent }: Props
               className={
                 "tree-row" + (selected === f.id ? " selected" : "") + (dropTarget === f.id ? " drop-target" : "")
               }
+              data-id={f.id}
               style={pad}
               onClick={() => {
                 setSelected(f.id);
@@ -192,6 +196,7 @@ export function Sidebar({ doc, actions, openMenu, footer, width, recent }: Props
         <div
           key={rowId}
           className={"tree-row" + (selected === rowId ? " selected" : "")}
+          data-id={c.id}
           style={pad}
           title={`${c.host}${c.port ? ":" + c.port : ""}`}
           onClick={() => setSelected(rowId)}
@@ -252,7 +257,11 @@ export function Sidebar({ doc, actions, openMenu, footer, width, recent }: Props
         {...dropProps(null)}
         onContextMenu={(e) => {
           e.preventDefault();
-          openMenu({ x: e.clientX, y: e.clientY, items: newItems(null) });
+          openMenu({
+            x: e.clientX,
+            y: e.clientY,
+            items: [...newItems(null), "separator", { label: "Export all connections…", onClick: actions.exportAll }],
+          });
         }}
       >
         {tree.length === 0 ? (

@@ -25,6 +25,8 @@ pub enum ImportKind {
     RdpFiles,
     SshConfig,
     Csv,
+    /// A Jumpgate export file.
+    Jumpgate,
 }
 
 impl ImportKind {
@@ -35,6 +37,7 @@ impl ImportKind {
             ImportKind::RdpFiles => ".rdp files",
             ImportKind::SshConfig => "SSH config",
             ImportKind::Csv => "CSV",
+            ImportKind::Jumpgate => "Jumpgate export",
         }
     }
 }
@@ -57,6 +60,7 @@ pub fn import(kind: ImportKind, paths: &[impl AsRef<Path>], password: Option<&st
             ImportKind::RdpFiles => rdp_file::import(p, &mut out)?,
             ImportKind::SshConfig => ssh_config::import(p, &mut out)?,
             ImportKind::Csv => csv::import(p, &mut out)?,
+            ImportKind::Jumpgate => crate::export::import(p, password, &mut out)?,
         }
     }
     Ok(out)
@@ -72,6 +76,10 @@ pub struct Imported {
     /// Passwords and keys found in the source, by credential id.
     #[serde(skip)]
     pub secrets: HashMap<Uuid, Secret>,
+    /// Passwords in the source that need its master password to open.
+    pub locked_passwords: usize,
+    /// Saved terminal commands (from a Jumpgate export of everything).
+    pub snippets: Vec<Snippet>,
     /// Things that could not be imported, for the user to review.
     pub warnings: Vec<String>,
     /// A name for the import folder taken from the source (e.g. the Royal TS document name).
@@ -182,6 +190,7 @@ impl Imported {
             doc.connections.push(c);
         }
         doc.credentials.extend(self.credentials);
+        doc.snippets.extend(self.snippets);
         self.secrets
     }
 }
