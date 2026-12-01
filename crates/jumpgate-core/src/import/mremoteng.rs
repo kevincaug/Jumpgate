@@ -28,7 +28,8 @@ fn decrypt(data: &str, password: &str, iterations: u32) -> Option<String> {
     let mut key = [0u8; 32];
     pbkdf2::pbkdf2_hmac::<sha1::Sha1>(password.as_bytes(), salt, iterations, &mut key);
     let cipher = Aes256Gcm16::new(&key.into());
-    let plain = cipher.decrypt(nonce.into(), Payload { msg: ct, aad: salt }).ok()?;
+    let nonce = aes_gcm::Nonce::<U16>::try_from(nonce).ok()?;
+    let plain = cipher.decrypt(&nonce, Payload { msg: ct, aad: salt }).ok()?;
     String::from_utf8(plain).ok()
 }
 

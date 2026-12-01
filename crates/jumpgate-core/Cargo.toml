@@ -12,13 +12,13 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
-argon2 = "0.5"
+argon2 = "0.6"
 chacha20poly1305 = "0.10"
-base64 = "0.22"
+base64 = "0.23"
 keyring = "4"
-roxmltree = "0.20"
+roxmltree = "0.21"
 csv = "1"
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 pbkdf2 = "0.12"
 sha1 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }

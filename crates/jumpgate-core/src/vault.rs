@@ -524,6 +524,18 @@ mod tests {
     }
 
     #[test]
+    fn opens_a_vault_made_by_an_earlier_version() {
+        // Saved by Jumpgate with argon2 0.5: the master password must keep
+        // deriving the same key whatever the library version.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.json");
+        std::fs::write(&path, include_str!("testdata/vault-argon2-0.5.json")).unwrap();
+        let v = Vault::unlock(&path, "fixture master password").unwrap();
+        let id = Uuid::parse_str("6f1c2a3b-0000-4000-8000-000000000001").unwrap();
+        assert_eq!(v.get(id).unwrap().password.as_deref(), Some("fixture secret"));
+    }
+
+    #[test]
     fn empty_secret_removes_entry() {
         let dir = tempfile::tempdir().unwrap();
         let mut v = Vault::create(dir.path().join("v.json"), "pw").unwrap();

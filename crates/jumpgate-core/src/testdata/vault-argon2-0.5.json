@@ -1,0 +1,14 @@
+{
+  "format": "jumpgate-vault",
+  "version": 1,
+  "id": "a49ec34e-bf27-467c-8fae-6dedc3be8200",
+  "kdf": {
+    "algorithm": "argon2id",
+    "memoryKib": 65536,
+    "iterations": 3,
+    "parallelism": 1,
+    "salt": "NtSCOVGCrWTonumLOqIX5g=="
+  },
+  "nonce": "86TCpOTBipk7a6+9T9QCTcKVJyBvPC/w",
+  "data": "RbzUIdJA9IvwwYdKJAfcKMbRhhQxNfYQM4v1oyKdgI9+Ub0+vqe8ooXTHxvlHzWNfP2ckLTU+zJc87e8sAF8PB3EqXt4o3pkndSx5TsixchYF2kzye/AAHXI9+4EZrGmkSwvFglDxsI+MSxdTBkDuu8GMAp/S++VYNg="
+}
