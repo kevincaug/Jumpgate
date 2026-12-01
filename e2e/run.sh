@@ -30,6 +30,7 @@ rm -rf "$WORK/logs" && mkdir -p "$WORK/logs"
 E2E_LOGDIR="$WORK/logs" run extras extras.mjs
 E2E_AGENT_KEY="$WORK/sshd/client_ed25519" run panes panes-agent.mjs
 run files files.mjs
+run export export.mjs
 # Updates: a throwaway key pair signs test updates; the app (debug build) is
 # pointed at the test server and trusts only the good key.
 mkdir -p "$WORK/upd"

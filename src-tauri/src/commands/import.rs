@@ -29,6 +29,8 @@ pub enum ImportPreview {
         folders: usize,
         credentials: usize,
         passwords: usize,
+        /// Passwords that need the master password used for the export.
+        locked_passwords: usize,
         warnings: Vec<String>,
         rows: Vec<PreviewRow>,
         suggested_name: Option<String>,
@@ -86,6 +88,7 @@ pub async fn import_preview(kind: ImportKind, paths: Vec<PathBuf>, password: Opt
         folders: imp.folders.len(),
         credentials: imp.credentials.len(),
         passwords: imp.secrets.len(),
+        locked_passwords: imp.locked_passwords,
         warnings: imp.warnings.clone(),
         rows,
         suggested_name: imp.suggested_name.clone(),

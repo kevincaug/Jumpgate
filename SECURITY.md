@@ -32,7 +32,9 @@ files, for example:
 - a malicious server reaching beyond its session: writing local files outside
   a chosen folder (SFTP), opening connections the user didn't configure (port
   forwards, agent forwarding), running commands on the user's computer;
-- import files (Royal TS, mRemoteNG, `.rdp`, SSH config, CSV) doing more than
+- export files (`.jumpgate`) revealing passwords or keys without the master
+  password;
+- import files (Royal TS, mRemoteNG, `.rdp`, SSH config, CSV, `.jumpgate`) doing more than
   creating connections;
 - the update channel: an update that isn't signed with the publisher's key,
   or is signed for a different version, being installed.
